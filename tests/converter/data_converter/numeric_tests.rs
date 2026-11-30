@@ -18,7 +18,6 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(all(feature = "big-decimal", feature = "time", feature = "url", feature = "json"))]
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use proptest::proptest;
