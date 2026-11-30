@@ -57,7 +57,7 @@ all = ["converter", "time", "big-number", "url", "json"]
 
 [dependencies]
 bigdecimal = { version = "^0.4", optional = true }
-time = { version = "^0.3", default-features = false, features = ["std", "serde", "formatting", "parsing", "macros"], optional = true }
+time = { version = "^0.3.55", default-features = false, features = ["std", "serde", "formatting", "parsing", "macros"], optional = true }
 num-bigint = { version = "^0.4", optional = true }
 num-rational = { version = "^0.4", optional = true }
 num-traits = { version = "^0.2", optional = true }
@@ -73,7 +73,7 @@ qubit-json = { version = "^0.12", optional = true }
 criterion = { version = "^0.8", default-features = false }
 postcard = { version = "^1.1", default-features = false, features = ["use-std"] }
 proptest = "^1.11"
-time = { version = "^0.3", default-features = false, features = ["std", "serde", "formatting", "parsing", "macros"] }
+time = { version = "^0.3.55", default-features = false, features = ["std", "serde", "formatting", "parsing", "macros"] }
 serde_json = { version = "^1.0", features = ["preserve_order"] }
 
 [[bench]]

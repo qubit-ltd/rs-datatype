@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 bigdecimal = "^0.4"
-time = { version = "^0.3", default-features = false, features = ["std", "serde", "formatting", "parsing", "macros"] }
+time = { version = "^0.3.55", default-features = false, features = ["std", "serde", "formatting", "parsing", "macros"] }
 libfuzzer-sys = "^0.4"
 num-bigint = "^0.4"
 qubit-datatype = { version = "^0.16", path = "../", features = ["all"] }
