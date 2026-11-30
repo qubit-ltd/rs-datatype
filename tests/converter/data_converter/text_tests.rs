@@ -22,13 +22,13 @@ use qubit_datatype::ConversionPolicy;
 use qubit_datatype::ConversionSession;
 use qubit_datatype::DataConversionError;
 use qubit_datatype::DataConverter;
-use qubit_datatype::DataType;
 #[cfg(feature = "time")]
 use qubit_datatype::DataConverters;
+use qubit_datatype::DataType;
 use qubit_datatype::InvalidValueReason;
-use qubit_datatype::StringConversionPolicy;
 #[cfg(feature = "time")]
 use qubit_datatype::ScalarStringDataConverters;
+use qubit_datatype::StringConversionPolicy;
 use qubit_datatype::converter::DataConversionErrorKind;
 #[cfg(feature = "time")]
 use time::Date;
@@ -220,7 +220,11 @@ fn test_instant_text_contract_and_entrypoints() {
     ];
     for text in valid {
         for policy in &profiles {
-            assert!(DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()).is_ok());
+            assert!(
+                DataConverter::from(text)
+                    .to_with::<UtcDateTime>(policy, ConversionLimits::default_ref())
+                    .is_ok()
+            );
         }
     }
 
@@ -239,12 +243,15 @@ fn test_instant_text_contract_and_entrypoints() {
                 DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
                 DataConverter::from(text).into_target_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
             ] {
-                assert!(matches!(
-                    result,
-                    Err(ref error) if error.kind() == DataConversionErrorKind::InvalidValue
-                        && error.to_type() == DataType::Instant
-                        && matches!(error.reason(), Some(InvalidValueReason::InvalidSyntax { .. }))
-                ), "unexpected result for {text}: {result:?}");
+                assert!(
+                    matches!(
+                        result,
+                        Err(ref error) if error.kind() == DataConversionErrorKind::InvalidValue
+                            && error.to_type() == DataType::Instant
+                            && matches!(error.reason(), Some(InvalidValueReason::InvalidSyntax { .. }))
+                    ),
+                    "unexpected result for {text}: {result:?}"
+                );
             }
         }
     }
@@ -262,14 +269,13 @@ fn test_instant_text_contract_and_entrypoints() {
 
     let upper_overflow = "9999-12-31T23:59:59-01:00";
     let lower_overflow = "0000-01-01T00:00:00+01:00";
-    let legal_reverse_offsets = [
-        "9999-12-31T23:59:59+01:00",
-        "0000-01-01T00:00:00-01:00",
-    ];
+    let legal_reverse_offsets = ["9999-12-31T23:59:59+01:00", "0000-01-01T00:00:00-01:00"];
     for policy in &profiles {
         for text in legal_reverse_offsets {
             assert!(
-                DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()).is_ok(),
+                DataConverter::from(text)
+                    .to_with::<UtcDateTime>(policy, ConversionLimits::default_ref())
+                    .is_ok(),
                 "legal reverse offset should remain in range: {text}",
             );
         }
@@ -280,7 +286,10 @@ fn test_instant_text_contract_and_entrypoints() {
                 DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
                 DataConverter::from(text).into_target_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
             ] {
-                assert!(matches!(result, Err(ref error) if error.reason() == Some(&InvalidValueReason::OutOfRange)), "{text}: {result:?}");
+                assert!(
+                    matches!(result, Err(ref error) if error.reason() == Some(&InvalidValueReason::OutOfRange)),
+                    "{text}: {result:?}"
+                );
             }
         }
     }
@@ -539,7 +548,10 @@ fn test_data_converter_string_target_accepts_time_sources() {
     let trailing_zero_micros = Time::from_hms_micro(12, 30, 45, 123_400).expect("test time should be valid");
     let trailing_zero_datetime = PrimitiveDateTime::new(date, trailing_zero_micros);
     let trailing_zero_instant = trailing_zero_datetime.assume_utc().to_utc();
-    assert_eq!(DataConverter::from(trailing_zero_micros).to::<String>().unwrap(), "12:30:45.1234");
+    assert_eq!(
+        DataConverter::from(trailing_zero_micros).to::<String>().unwrap(),
+        "12:30:45.1234"
+    );
     assert_eq!(
         DataConverter::from(trailing_zero_datetime).to::<String>().unwrap(),
         "2026-05-01T12:30:45.1234",
@@ -549,8 +561,14 @@ fn test_data_converter_string_target_accepts_time_sources() {
         "2026-05-01T12:30:45.1234+00:00",
     );
     assert_eq!(DataConverter::from(fractional_time).to::<Time>(), Ok(fractional_time));
-    assert_eq!(DataConverter::from(fractional_datetime).to::<PrimitiveDateTime>(), Ok(fractional_datetime));
-    assert_eq!(DataConverter::from(fractional_instant).to::<UtcDateTime>(), Ok(fractional_instant));
+    assert_eq!(
+        DataConverter::from(fractional_datetime).to::<PrimitiveDateTime>(),
+        Ok(fractional_datetime)
+    );
+    assert_eq!(
+        DataConverter::from(fractional_instant).to::<UtcDateTime>(),
+        Ok(fractional_instant)
+    );
 }
 
 #[test]

@@ -538,11 +538,13 @@ fn parse_datetime(value: &str) -> Option<PrimitiveDateTime> {
     Some(PrimitiveDateTime::new(parse_date(date)?, parse_time(time)?))
 }
 
-/// Parses an RFC 3339 instant while enforcing the crate's canonical text contract.
+/// Parses an RFC 3339 instant while enforcing the crate's canonical text
+/// contract.
 ///
 /// # Parameters
 ///
-/// * `value` - Timestamp text with an explicit UTC designator or numeric offset.
+/// * `value` - Timestamp text with an explicit UTC designator or numeric
+///   offset.
 ///
 /// # Returns
 ///
