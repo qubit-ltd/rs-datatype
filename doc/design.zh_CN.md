@@ -87,3 +87,17 @@ session 来绕过累计限制。
 转换路径拓扑只保留一份内部规范矩阵。公开的 `ConversionCapabilities` 门面先依据当前
 Cargo features 过滤来源和目标的可用性，再查询该矩阵。这样既保留公开的 feature 能力
 发现，又避免文档、能力查询与转换器分派关系各自演化出并行策略表。
+
+## 时间文本契约与迁移
+
+启用 `converter,time` 后，Instant 文本在日期和时钟之间接受 `T`、`t` 或单个 ASCII 空格；
+必须带显式 `Z/z` 或 `±HH:MM` 偏移，小数秒允许 1 至 9 位。解析器先检查固定位置的 ASCII
+字段，再交由 `time` 校验日历日期和偏移。错误分隔符、超精度（包括尾随零）及闰秒映射为
+`InvalidSyntax`。UTC 归一化失败或归一化后的年份超出 `0..=9999` 时映射为 `OutOfRange`，
+不受 `time/large-dates` 影响。解析器之前仍执行来源规范化和会话准入；拒绝时保留此前准入的
+条目与输入用量，不增加输出。
+
+0.16 使用 `time::{Date, Time, PrimitiveDateTime, UtcDateTime}` 替代此前的 `chrono` 时间类型。
+`time` feature 提供类型映射，`converter,time` 提供转换。格式化会裁去无意义的小数尾零，
+Instant 仍保留 `+00:00`。从 0.15 迁移时，请检查输出快照和缓存键。已构造的 Instant 身份
+转换以及现有 `UtcDateTime` 输出形式保持不变。

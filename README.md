@@ -23,11 +23,12 @@ The default build has no optional dependencies and provides `DataType`,
 qubit-datatype = "0.16"
 ```
 
-Enable runtime conversion only with the rich type families your service needs:
+Enable `converter` for runtime conversion, then add only the rich type families
+your service needs:
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "time"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["converter"] }
 ```
 
 | Feature | Adds |
@@ -99,11 +100,17 @@ Numeric text syntax is target-specific: `BigDecimal` preserves underscore
 forms accepted by its parser, while integer targets reject them. See the
 [numeric text section of the user guide](doc/user_guide.md#profiles-and-numeric-text-syntax).
 
-Text converted to `time::UtcDateTime` must use RFC 3339 with an explicit
-offset and at most nine fractional second digits. Inputs with more digits are
-rejected, including trailing zeros, under every conversion policy. Apply any
-domain-specific rounding before conversion, or pass an already constructed
-`UtcDateTime`.
+Text converted to `time::UtcDateTime` requires both `converter` and `time`.
+Use RFC 3339 with an explicit `Z/z` or `±HH:MM` offset; `T`, `t`, and one
+ASCII space are accepted between date and time. Fractions contain one to nine
+digits. Extra digits (including trailing zeros), malformed delimiters, and
+leap seconds are rejected under every policy. UTC normalization outside years
+`0000` through `9999` returns `OutOfRange`, even with `time/large-dates`.
+
+Version 0.16 uses `time::{Date, Time, PrimitiveDateTime, UtcDateTime}` in place
+of the former `chrono` temporal types. Its textual output trims insignificant
+fractional zeroes and formats instants with `+00:00`; update snapshots and
+cache keys when migrating from 0.15.
 
 `DataType`'s lowercase spellings, returned by `as_str`, accepted by Serde, and
 listed in `DataType::ALL`, are a compatibility surface. Platform-sized `isize`
@@ -136,6 +143,9 @@ cargo test --all-features
 # Check code coverage
 ./.infra/bin/coverage.sh
 ```
+
+The commands above cover ordinary development and CI. Package verification is
+for release preparation and is not part of the ordinary CI check.
 
 ## License
 

@@ -121,3 +121,22 @@ Conversion path topology has one internal canonical matrix. The public
 using the active Cargo features, then consults that matrix. This keeps feature
 discovery public while preventing documentation, capability queries, and
 converter dispatch relationships from developing parallel policy tables.
+
+## Temporal text contract and migration
+
+With `converter,time`, Instant text accepts `T`, `t`, or one ASCII space as
+the date-time separator, an explicit `Z/z` or `±HH:MM` offset, and one through
+nine fractional digits. The parser checks the fixed ASCII field layout before
+delegating calendar and offset validation to `time`. Malformed delimiters,
+excess digits (including trailing zeroes), and leap seconds map to
+`InvalidSyntax`. UTC normalization failure or a normalized year outside
+`0..=9999` maps to `OutOfRange`, independent of `time/large-dates`. The
+existing source normalization and session admission occur before this parser;
+rejection retains previously admitted item/input usage and adds no output.
+
+Version 0.16 uses `time::{Date, Time, PrimitiveDateTime, UtcDateTime}` in place
+of the former `chrono` temporal types. The `time` feature supplies mappings;
+`converter,time` supplies conversion. Formatting trims insignificant
+fractional zeroes and keeps `+00:00` for Instant. Callers migrating from 0.15
+should review output snapshots and cache keys. Identity conversion of an
+already typed instant and the existing `UtcDateTime` output form remain intact.

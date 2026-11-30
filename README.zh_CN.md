@@ -20,11 +20,11 @@
 qubit-datatype = "0.16"
 ```
 
-需要运行时转换时，按服务实际使用的富类型启用 feature：
+启用 `converter` 可进行运行时转换，再按服务需要添加富类型 feature：
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "time"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["converter"] }
 ```
 
 | Feature | 提供的能力 |
@@ -88,9 +88,14 @@ fn main() -> Result<(), DataConversionError> {
 数值文本语法按目标类型区分：`BigDecimal` 保留其解析器接受的下划线形式，整数目标则会拒绝。
 详见[用户手册中的数值文本说明](doc/user_guide.zh_CN.md#profile-与数值文本语法)。
 
-将文本转换为 `time::UtcDateTime` 时，必须使用带显式时区偏移的 RFC 3339 格式，秒的小数部分最多
-9 位。所有转换策略都会拒绝超过 9 位的输入，包括末尾为零的多余位数。请在转换前按领域规则处理舍入，
-或直接传入已构造的 `UtcDateTime`。
+将文本转换为 `time::UtcDateTime` 需要同时启用 `converter` 和 `time`。输入须为带显式
+`Z/z` 或 `±HH:MM` 偏移的 RFC 3339；日期与时间之间接受 `T`、`t` 或单个 ASCII 空格。
+秒的小数部分允许 1 至 9 位。所有策略都会拒绝多余位数（包括尾随零）、错误分隔符和闰秒。
+UTC 归一化后的年份若超出 `0000` 至 `9999`，会返回 `OutOfRange`，即使启用了
+`time/large-dates` 也是如此。
+
+0.16 使用 `time::{Date, Time, PrimitiveDateTime, UtcDateTime}` 替代此前的 `chrono` 时间类型。
+输出会裁去小数秒末尾无意义的零，Instant 使用 `+00:00`。从 0.15 迁移时，请检查快照和缓存键。
 
 `DataType::as_str` 返回、Serde 接受并且 `DataType::ALL` 列出的全小写拼写属于兼容性接口。
 `isize` 和 `usize` 依赖目标平台的表示，因而被有意排除在外。
@@ -120,6 +125,8 @@ cargo test --all-features
 # 检查代码覆盖率
 ./.infra/bin/coverage.sh
 ```
+
+以上命令用于日常开发和 CI。package 验证属于发布准备，不属于普通 CI 检查。
 
 ## 许可证
 

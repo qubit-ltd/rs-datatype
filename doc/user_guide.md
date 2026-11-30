@@ -553,12 +553,30 @@ fn main() {
 
 ### Parse Instant text precisely
 
-With the `time` feature, RFC 3339 Instant text may contain at most nine
-fractional digits. Every conversion profile enforces this limit, including
-when excess digits are trailing zeroes. For example, `.123456789Z` is accepted
-but `.1234567890Z` is rejected. If an upstream source supplies finer
-precision, apply the domain's explicit rounding or truncation rule before
-conversion, or pass an already constructed `UtcDateTime`.
+Enable `time` to add the temporal type mappings; enable both `converter` and
+`time` to parse text into them. The `Instant` contract accepts `T`, `t`, or one
+ASCII space between the date and clock, followed by an explicit `Z/z` or
+`±HH:MM` offset. It accepts one through nine fractional digits. Every profile
+rejects malformed delimiters, leap seconds, and excess fractional digits,
+including trailing zeroes. These syntax failures have the stable
+`InvalidSyntax` reason. For example, `.123456789Z` is accepted but
+`.1234567890Z` is rejected. UTC normalization that crosses the year range
+`0000..=9999` returns `OutOfRange`, even when `time/large-dates` is enabled.
+Apply domain-specific rounding before conversion, or pass an already
+constructed `UtcDateTime`.
+
+### Migrate temporal code from 0.15
+
+Version 0.16 replaced `chrono` temporal types with the `time` types `Date`,
+`Time`, `PrimitiveDateTime`, and `UtcDateTime`. Update imports and direct type
+annotations accordingly. Enabling `time` alone provides type mappings;
+`converter,time` enables textual and runtime conversion.
+
+Formatting is also observable: fractional output omits insignificant trailing
+zeroes, while Instant output retains the explicit `+00:00` suffix. For example,
+a 120 millisecond `Time` formats as `12:30:45.12`; a 123400 microsecond value
+formats as `.1234`, and nanoseconds retain up to nine significant digits.
+Review snapshots, serialized text, and cache keys that depended on 0.15 output.
 
 ## Errors and diagnostics
 
