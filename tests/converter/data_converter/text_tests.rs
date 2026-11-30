@@ -18,11 +18,17 @@ use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
 use qubit_datatype::ConversionLimits;
 use qubit_datatype::ConversionPolicy;
+#[cfg(feature = "time")]
+use qubit_datatype::ConversionSession;
 use qubit_datatype::DataConversionError;
 use qubit_datatype::DataConverter;
 use qubit_datatype::DataType;
+#[cfg(feature = "time")]
+use qubit_datatype::DataConverters;
 use qubit_datatype::InvalidValueReason;
 use qubit_datatype::StringConversionPolicy;
+#[cfg(feature = "time")]
+use qubit_datatype::ScalarStringDataConverters;
 use qubit_datatype::converter::DataConversionErrorKind;
 #[cfg(feature = "time")]
 use time::Date;
@@ -194,6 +200,122 @@ fn test_instant_fraction_precision_boundary() {
                     "unexpected result for {text}: {result:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "time")]
+fn test_instant_text_contract_and_entrypoints() {
+    let profiles = [
+        ConversionPolicy::default(),
+        ConversionPolicy::lossy(),
+        ConversionPolicy::env_friendly(),
+    ];
+    let valid = [
+        "2026-11-30T04:00:00.123456789Z",
+        "2026-11-30t04:00:00.123456789z",
+        "2026-11-30 04:00:00.123456789+01:30",
+        "2026-11-30T04:00:00-01:30",
+    ];
+    for text in valid {
+        for policy in &profiles {
+            assert!(DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()).is_ok());
+        }
+    }
+
+    let invalid = [
+        "2026-11-30x04:00:00.123456789Z",
+        "2026-11-30.04:00:00.123456789Z",
+        "2026-11-30T04:00:00.1234567899Z",
+        "2026-11-30T04:00:00.1234567890Z",
+        "2026-11-30T04:00:60Z",
+        "2026-11-30T04:00:60.1+01:00",
+        "2026-11-30T03:00:60-01:00",
+    ];
+    for text in invalid {
+        for policy in &profiles {
+            for result in [
+                DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
+                DataConverter::from(text).into_target_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
+            ] {
+                assert!(matches!(
+                    result,
+                    Err(ref error) if error.kind() == DataConversionErrorKind::InvalidValue
+                        && error.to_type() == DataType::Instant
+                        && matches!(error.reason(), Some(InvalidValueReason::InvalidSyntax { .. }))
+                ), "unexpected result for {text}: {result:?}");
+            }
+        }
+    }
+
+    let mut session = ConversionSession::new(&profiles[0], ConversionLimits::default_ref());
+    let first = DataConverter::from("2026-11-30T04:00:00Z").to_in::<UtcDateTime>(&mut session);
+    let bad = DataConverter::from("2026-11-30x04:00:00Z").to_in::<UtcDateTime>(&mut session);
+    assert!(first.is_ok());
+    assert!(bad.is_err());
+    assert_eq!(session.items_used(), 2);
+    assert_eq!(
+        session.input_bytes_used(),
+        ("2026-11-30T04:00:00Z".len() + "2026-11-30x04:00:00Z".len()) as u64,
+    );
+
+    let upper_overflow = "9999-12-31T23:59:59-01:00";
+    let lower_overflow = "0000-01-01T00:00:00+01:00";
+    let legal_reverse_offsets = [
+        "9999-12-31T23:59:59+01:00",
+        "0000-01-01T00:00:00-01:00",
+    ];
+    for policy in &profiles {
+        for text in legal_reverse_offsets {
+            assert!(
+                DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()).is_ok(),
+                "legal reverse offset should remain in range: {text}",
+            );
+        }
+    }
+    for policy in &profiles {
+        for text in [upper_overflow, lower_overflow] {
+            for result in [
+                DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
+                DataConverter::from(text).into_target_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
+            ] {
+                assert!(matches!(result, Err(ref error) if error.reason() == Some(&InvalidValueReason::OutOfRange)), "{text}: {result:?}");
+            }
+        }
+    }
+    for policy in &profiles {
+        for text in [upper_overflow, lower_overflow] {
+            let mut session = ConversionSession::new(policy, ConversionLimits::default_ref());
+            let error = DataConverter::from(text)
+                .into_target_in::<UtcDateTime>(&mut session)
+                .expect_err("UTC normalization outside the canonical years must fail");
+            assert_eq!(error.reason(), Some(&InvalidValueReason::OutOfRange));
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "time")]
+fn test_instant_text_contract_for_batch_entrypoints() {
+    let profiles = [
+        ConversionPolicy::default(),
+        ConversionPolicy::lossy(),
+        ConversionPolicy::env_friendly(),
+    ];
+    let limits = ConversionLimits::default_ref();
+    for text in ["9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"] {
+        for policy in &profiles {
+            let error = DataConverters::from_iterator([text].into_iter())
+                .to_vec_with::<UtcDateTime>(policy, limits)
+                .unwrap_err();
+            assert_eq!(error.source_index(), 0);
+            assert_eq!(error.conversion_error().reason(), Some(&InvalidValueReason::OutOfRange));
+            let error = ScalarStringDataConverters::from(text)
+                .to_vec_with::<UtcDateTime>(policy, limits)
+                .unwrap_err();
+            assert_eq!(error.source_index(), 0);
+            assert_eq!(error.conversion_error().reason(), Some(&InvalidValueReason::OutOfRange));
         }
     }
 }
@@ -408,11 +530,27 @@ fn test_data_converter_string_target_accepts_time_sources() {
         "2026-05-01T12:30:45.123456789+00:00",
     );
 
-    let millisecond_time = Time::from_hms_milli(12, 30, 45, 123).expect("test time should be valid");
+    let millisecond_time = Time::from_hms_milli(12, 30, 45, 120).expect("test time should be valid");
     assert_eq!(
         DataConverter::from(millisecond_time).to::<String>().unwrap(),
-        "12:30:45.123",
+        "12:30:45.12",
     );
+
+    let trailing_zero_micros = Time::from_hms_micro(12, 30, 45, 123_400).expect("test time should be valid");
+    let trailing_zero_datetime = PrimitiveDateTime::new(date, trailing_zero_micros);
+    let trailing_zero_instant = trailing_zero_datetime.assume_utc().to_utc();
+    assert_eq!(DataConverter::from(trailing_zero_micros).to::<String>().unwrap(), "12:30:45.1234");
+    assert_eq!(
+        DataConverter::from(trailing_zero_datetime).to::<String>().unwrap(),
+        "2026-05-01T12:30:45.1234",
+    );
+    assert_eq!(
+        DataConverter::from(trailing_zero_instant).to::<String>().unwrap(),
+        "2026-05-01T12:30:45.1234+00:00",
+    );
+    assert_eq!(DataConverter::from(fractional_time).to::<Time>(), Ok(fractional_time));
+    assert_eq!(DataConverter::from(fractional_datetime).to::<PrimitiveDateTime>(), Ok(fractional_datetime));
+    assert_eq!(DataConverter::from(fractional_instant).to::<UtcDateTime>(), Ok(fractional_instant));
 }
 
 #[test]

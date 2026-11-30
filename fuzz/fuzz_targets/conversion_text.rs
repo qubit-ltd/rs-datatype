@@ -43,6 +43,16 @@ fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
+    if matches!(
+        text,
+        "2026-11-30x04:00:00.123456789Z"
+            | "2026-11-30.04:00:00.123456789Z"
+            | "2026-11-30T04:00:00.1234567899Z"
+            | "2026-11-30T04:00:00.1234567890Z"
+            | "2026-11-30T04:00:60.1+01:00"
+    ) {
+        assert!(DataConverter::from(text).to::<UtcDateTime>().is_err());
+    }
     let converter = DataConverter::from(text);
     let options = [
         (ConversionPolicy::strict(), ConversionLimits::default()),

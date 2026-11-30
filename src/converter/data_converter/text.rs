@@ -538,25 +538,127 @@ fn parse_datetime(value: &str) -> Option<PrimitiveDateTime> {
     Some(PrimitiveDateTime::new(parse_date(date)?, parse_time(time)?))
 }
 
-/// Parses an RFC 3339 instant while enforcing nanosecond text precision.
+/// Parses an RFC 3339 instant while enforcing the crate's canonical text contract.
 ///
 /// # Parameters
 ///
-/// * `value` - RFC 3339 timestamp text with an explicit offset.
+/// * `value` - Timestamp text with an explicit UTC designator or numeric offset.
 ///
 /// # Returns
 ///
-/// `Some` for a valid timestamp with at most nine fractional second digits,
-/// normalized to UTC; otherwise `None`.
+/// A UTC instant for valid timestamp text with at most nine fractional second
+/// digits and a canonical four-digit UTC year.
+///
+/// # Errors
+///
+/// Returns `InvalidSyntax` for malformed text, leap seconds, or excess
+/// fractional precision, and `OutOfRange` when UTC normalization leaves years
+/// `0..=9999`.
 #[cfg(feature = "time")]
-fn parse_instant(value: &str) -> Option<UtcDateTime> {
-    if value
-        .split_once('.')
-        .is_some_and(|(_, fraction)| fraction.bytes().take_while(u8::is_ascii_digit).count() > 9)
+fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
+    let bytes = value.as_bytes();
+    let invalid_syntax = || InvalidValueReason::InvalidSyntax {
+        expected: "RFC 3339 timestamp with offset and at most nine fractional digits",
+    };
+    if bytes.len() < 20
+        || !bytes.is_ascii()
+        || !bytes[..4].iter().all(u8::is_ascii_digit)
+        || bytes[4] != b'-'
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || bytes[7] != b'-'
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+        || !matches!(bytes[10], b'T' | b't' | b' ')
+        || !bytes[11..13].iter().all(u8::is_ascii_digit)
+        || bytes[13] != b':'
+        || !bytes[14..16].iter().all(u8::is_ascii_digit)
+        || bytes[16] != b':'
+        || !bytes[17..19].iter().all(u8::is_ascii_digit)
+        || &bytes[17..19] == b"60"
     {
-        return None;
+        return Err(invalid_syntax());
     }
-    UtcDateTime::parse(value, &Rfc3339).ok()
+
+    let mut suffix_start = 19;
+    if bytes.get(suffix_start) == Some(&b'.') {
+        suffix_start += 1;
+        let fraction_end = bytes[suffix_start..]
+            .iter()
+            .position(|byte| !byte.is_ascii_digit())
+            .map_or(bytes.len(), |offset| suffix_start + offset);
+        let fraction_len = fraction_end - suffix_start;
+        if !(1..=9).contains(&fraction_len) {
+            return Err(invalid_syntax());
+        }
+        suffix_start = fraction_end;
+    }
+
+    let suffix = &bytes[suffix_start..];
+    let has_utc_designator = matches!(suffix, b"Z" | b"z");
+    let has_numeric_offset = suffix.len() == 6
+        && matches!(suffix[0], b'+' | b'-')
+        && suffix[1..3].iter().all(u8::is_ascii_digit)
+        && suffix[3] == b':'
+        && suffix[4..6].iter().all(u8::is_ascii_digit);
+    if !has_utc_designator && !has_numeric_offset {
+        return Err(invalid_syntax());
+    }
+
+    // `time` 0.3.55's RFC 3339 parser normalizes with the panicking
+    // `OffsetDateTime::to_utc` internally. Preflight UTC year-boundary
+    // crossings after validating the local calendar and clock without an offset.
+    if has_numeric_offset && suffix[0] == b'-' {
+        let local_hour = (bytes[11] - b'0') * 10 + (bytes[12] - b'0');
+        let local_minute = (bytes[14] - b'0') * 10 + (bytes[15] - b'0');
+        let offset_hour = (suffix[1] - b'0') * 10 + (suffix[2] - b'0');
+        let offset_minute = (suffix[4] - b'0') * 10 + (suffix[5] - b'0');
+        if offset_hour <= 23 && offset_minute <= 59 {
+            let mut local_text = bytes[..suffix_start].to_vec();
+            local_text.push(b'Z');
+            let local_text = String::from_utf8(local_text).expect("timestamp shape is ASCII");
+            let local = UtcDateTime::parse(&local_text, &Rfc3339).map_err(|_| invalid_syntax())?;
+            let local_seconds = u32::from(local_hour) * 3_600
+                + u32::from(local_minute) * 60
+                + u32::from(bytes[17] - b'0') * 10
+                + u32::from(bytes[18] - b'0');
+            let offset_seconds = u32::from(offset_hour) * 3_600 + u32::from(offset_minute) * 60;
+            if local.year() == 9_999 && &bytes[5..10] == b"12-31" && local_seconds + offset_seconds >= 86_400 {
+                return Err(InvalidValueReason::OutOfRange);
+            }
+        }
+    }
+    if has_numeric_offset && suffix[0] == b'+' {
+        let local_hour = (bytes[11] - b'0') * 10 + (bytes[12] - b'0');
+        let local_minute = (bytes[14] - b'0') * 10 + (bytes[15] - b'0');
+        let offset_hour = (suffix[1] - b'0') * 10 + (suffix[2] - b'0');
+        let offset_minute = (suffix[4] - b'0') * 10 + (suffix[5] - b'0');
+        if offset_hour <= 23 && offset_minute <= 59 {
+            let mut local_text = bytes[..suffix_start].to_vec();
+            local_text.push(b'Z');
+            let local_text = String::from_utf8(local_text).expect("timestamp shape is ASCII");
+            let local = UtcDateTime::parse(&local_text, &Rfc3339).map_err(|_| invalid_syntax())?;
+            let local_seconds = u32::from(local_hour) * 3_600
+                + u32::from(local_minute) * 60
+                + u32::from(bytes[17] - b'0') * 10
+                + u32::from(bytes[18] - b'0');
+            let offset_seconds = u32::from(offset_hour) * 3_600 + u32::from(offset_minute) * 60;
+            if local.year() == 0 && &bytes[5..10] == b"01-01" && local_seconds < offset_seconds {
+                return Err(InvalidValueReason::OutOfRange);
+            }
+        }
+    }
+
+    let mut canonical = bytes.to_vec();
+    canonical[10] = b'T';
+    if canonical.last() == Some(&b'z') {
+        *canonical.last_mut().expect("non-empty timestamp") = b'Z';
+    }
+    let canonical = String::from_utf8(canonical).expect("timestamp shape is ASCII");
+    let parsed = time::OffsetDateTime::parse(&canonical, &Rfc3339).map_err(|_| invalid_syntax())?;
+    let utc = parsed.checked_to_utc().ok_or(InvalidValueReason::OutOfRange)?;
+    if !(0..=9_999).contains(&utc.year()) {
+        return Err(InvalidValueReason::OutOfRange);
+    }
+    Ok(utc)
 }
 
 #[cfg(feature = "time")]
@@ -588,7 +690,12 @@ impl BuiltinDataConversionTarget for UtcDateTime {
     ///
     /// # Errors
     ///
-    /// Returns a missing, unsupported, normalization, or RFC 3339 syntax error.
+    /// Accepts RFC 3339 text with `T`, `t`, or one ASCII space, an explicit
+    /// `Z/z` or `±HH:MM` offset, and at most nine fractional digits. Leap
+    /// seconds are syntax errors; UTC years outside `0..=9999` are out of
+    /// range regardless of the `time/large-dates` feature.
+    ///
+    /// Returns a missing, unsupported, normalization, syntax, or range error.
     fn convert_from(
         source: &DataConverter<'_>,
         context: &mut ConversionContext<'_, '_>,
@@ -598,15 +705,7 @@ impl BuiltinDataConversionTarget for UtcDateTime {
             DataConverter::Instant(value) => Ok(*value),
             DataConverter::String(value) => {
                 let value = normalize(value, options, DataType::Instant)?;
-                match parse_instant(value) {
-                    Some(value) => Ok(value),
-                    None => Err(source.invalid(
-                        DataType::Instant,
-                        InvalidValueReason::InvalidSyntax {
-                            expected: "RFC 3339 timestamp with offset and at most nine fractional digits",
-                        },
-                    )),
-                }
+                parse_instant(value).map_err(|reason| source.invalid(DataType::Instant, reason))
             }
             DataConverter::Unset(_) => Err(source.missing(DataType::Instant)),
             _ => Err(source.unsupported(DataType::Instant)),
