@@ -9,7 +9,7 @@
 
 #[cfg(any(
     feature = "big-number",
-    all(feature = "big-decimal", feature = "chrono", feature = "url", feature = "json")
+    all(feature = "big-decimal", feature = "time", feature = "url", feature = "json")
 ))]
 use std::collections::HashMap;
 #[cfg(feature = "big-decimal")]
@@ -18,16 +18,7 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(all(feature = "big-decimal", feature = "chrono", feature = "url", feature = "json"))]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(all(feature = "big-decimal", feature = "chrono", feature = "url", feature = "json"))]
-use chrono::NaiveDateTime;
-#[cfg(all(feature = "big-decimal", feature = "chrono", feature = "url", feature = "json"))]
-use chrono::NaiveTime;
-#[cfg(all(feature = "big-decimal", feature = "chrono", feature = "url", feature = "json"))]
-use chrono::Utc;
+#[cfg(all(feature = "big-decimal", feature = "time", feature = "url", feature = "json"))]
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use proptest::proptest;
@@ -41,7 +32,13 @@ use qubit_datatype::NumericConversionLimits;
 use qubit_datatype::NumericConversionPolicy;
 use qubit_datatype::StringConversionPolicy;
 use qubit_datatype::converter::DataConversionErrorKind;
-#[cfg(all(feature = "big-decimal", feature = "chrono", feature = "url", feature = "json"))]
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(all(feature = "big-decimal", feature = "time", feature = "url", feature = "json"))]
+use time::PrimitiveDateTime;
+#[cfg(all(feature = "big-decimal", feature = "time", feature = "url", feature = "json"))]
+use time::Time;
+#[cfg(all(feature = "big-decimal", feature = "time", feature = "url", feature = "json"))]
 use url::Url;
 
 /// Creates a very large BigInt for overflow-oriented tests.
@@ -168,10 +165,10 @@ fn test_data_converter_signed_integer_targets_accept_supported_sources() {
             Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::InvalidValue
         ));
     }
-    #[cfg(feature = "chrono")]
+    #[cfg(feature = "time")]
     assert!(matches!(
         DataConverter::from(
-            NaiveDate::from_ymd_opt(2026, 5, 1).expect("test date")
+            Date::from_calendar_date(2026, time::Month::May, 1).expect("test date")
         )
         .to::<i128>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Unsupported
@@ -850,13 +847,13 @@ fn test_data_converter_bool_to_big_decimal_preserves_zero_and_one() {
 }
 
 /// Tests BigDecimal rejects rich non-numeric source families.
-#[cfg(all(feature = "big-decimal", feature = "chrono", feature = "url", feature = "json"))]
+#[cfg(all(feature = "big-decimal", feature = "time", feature = "url", feature = "json"))]
 #[test]
 fn test_data_converter_big_decimal_rejects_rich_non_numeric_sources() {
-    let date = NaiveDate::from_ymd_opt(2026, 7, 12).expect("date fixture should be valid");
-    let time = NaiveTime::from_hms_opt(1, 2, 3).expect("time fixture should be valid");
-    let datetime = NaiveDateTime::new(date, time);
-    let instant = DateTime::<Utc>::from_naive_utc_and_offset(datetime, Utc);
+    let date = Date::from_calendar_date(2026, time::Month::July, 12).expect("date fixture should be valid");
+    let time = Time::from_hms(1, 2, 3).expect("time fixture should be valid");
+    let datetime = PrimitiveDateTime::new(date, time);
+    let instant = datetime.assume_utc().to_utc();
     let url = Url::parse("https://example.com").expect("URL fixture should parse");
     let map = HashMap::from([("k".to_string(), "v".to_string())]);
     let json = serde_json::json!({"k": "v"});

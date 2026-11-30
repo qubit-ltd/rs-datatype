@@ -14,16 +14,6 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use qubit_datatype::ConversionCapabilities;
@@ -35,6 +25,14 @@ use qubit_datatype::DataType;
 use qubit_datatype::DataTypeOf;
 #[cfg(feature = "json")]
 use serde_json::Value;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -62,14 +60,14 @@ fn convert_to(source: &DataConverter<'_>, target: DataType) -> Option<Result<(),
         DataType::Float32 => convert!(f32),
         DataType::Float64 => convert!(f64),
         DataType::String => convert!(String),
-        #[cfg(feature = "chrono")]
-        DataType::Date => convert!(NaiveDate),
-        #[cfg(feature = "chrono")]
-        DataType::Time => convert!(NaiveTime),
-        #[cfg(feature = "chrono")]
-        DataType::DateTime => convert!(NaiveDateTime),
-        #[cfg(feature = "chrono")]
-        DataType::Instant => convert!(DateTime<Utc>),
+        #[cfg(feature = "time")]
+        DataType::Date => convert!(Date),
+        #[cfg(feature = "time")]
+        DataType::Time => convert!(Time),
+        #[cfg(feature = "time")]
+        DataType::DateTime => convert!(PrimitiveDateTime),
+        #[cfg(feature = "time")]
+        DataType::Instant => convert!(UtcDateTime),
         #[cfg(feature = "big-integer")]
         DataType::BigInteger => convert!(BigInt),
         #[cfg(feature = "big-decimal")]
@@ -109,22 +107,20 @@ fn representative_sources() -> Vec<DataConverter<'static>> {
         String::from("key"),
         String::from("value"),
     )])));
-    #[cfg(feature = "chrono")]
+    #[cfg(feature = "time")]
     {
         sources.push(DataConverter::from(
-            NaiveDate::from_ymd_opt(2026, 1, 2).expect("representative date must be valid"),
+            Date::from_calendar_date(2026, time::Month::January, 2).expect("representative date must be valid"),
         ));
         sources.push(DataConverter::from(
-            NaiveTime::from_hms_opt(3, 4, 5).expect("representative time must be valid"),
+            Time::from_hms(3, 4, 5).expect("representative time must be valid"),
         ));
+        sources.push(DataConverter::from(PrimitiveDateTime::new(
+            Date::from_calendar_date(2026, time::Month::January, 2).expect("representative date must be valid"),
+            Time::from_hms(3, 4, 5).expect("representative time must be valid"),
+        )));
         sources.push(DataConverter::from(
-            NaiveDate::from_ymd_opt(2026, 1, 2)
-                .expect("representative date must be valid")
-                .and_hms_opt(3, 4, 5)
-                .expect("representative date-time must be valid"),
-        ));
-        sources.push(DataConverter::from(
-            DateTime::from_timestamp(1, 0).expect("representative instant must be valid"),
+            UtcDateTime::from_unix_timestamp(1).expect("representative instant must be valid"),
         ));
     }
     #[cfg(feature = "big-integer")]
@@ -189,10 +185,10 @@ fn test_supported_targets_follow_data_type_order() {
 fn test_rich_type_availability_matches_features() {
     let capabilities = ConversionCapabilities::current();
     let cases = [
-        (DataType::Date, cfg!(feature = "chrono")),
-        (DataType::Time, cfg!(feature = "chrono")),
-        (DataType::DateTime, cfg!(feature = "chrono")),
-        (DataType::Instant, cfg!(feature = "chrono")),
+        (DataType::Date, cfg!(feature = "time")),
+        (DataType::Time, cfg!(feature = "time")),
+        (DataType::DateTime, cfg!(feature = "time")),
+        (DataType::Instant, cfg!(feature = "time")),
         (DataType::BigInteger, cfg!(feature = "big-integer")),
         (DataType::BigDecimal, cfg!(feature = "big-decimal")),
         (DataType::Url, cfg!(feature = "url")),
@@ -409,15 +405,13 @@ fn test_big_number_cross_conversion_contracts() {
     assert_supported_contract(DataConverter::from(BigDecimal::from(1)), BigInt::from(1));
 }
 
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 #[test]
-fn test_chrono_conversion_contracts() {
-    let date = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
-    let time = NaiveTime::from_hms_opt(3, 4, 5).unwrap();
-    let datetime = date.and_time(time);
-    let instant = DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
-        .unwrap()
-        .with_timezone(&Utc);
+fn test_time_conversion_contracts() {
+    let date = Date::from_calendar_date(2026, time::Month::January, 2).unwrap();
+    let time = Time::from_hms(3, 4, 5).unwrap();
+    let datetime = PrimitiveDateTime::new(date, time);
+    let instant = UtcDateTime::parse("2026-01-02T03:04:05Z", &time::format_description::well_known::Rfc3339).unwrap();
     assert_supported_contract(DataConverter::from("2026-01-02"), date);
     assert_supported_contract(DataConverter::from("03:04:05"), time);
     assert_supported_contract(DataConverter::from("2026-01-02T03:04:05"), datetime);

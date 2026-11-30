@@ -18,11 +18,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use bigdecimal::BigDecimal;
-use chrono::DateTime;
-use chrono::NaiveDate;
-use chrono::NaiveDateTime;
-use chrono::NaiveTime;
-use chrono::Utc;
 use libfuzzer_sys::fuzz_target;
 use num_bigint::BigInt;
 use qubit_datatype::ConversionLimits;
@@ -32,6 +27,10 @@ use qubit_datatype::DataConversionTarget;
 use qubit_datatype::DataConverter;
 use qubit_datatype::StructuredConversionLimits;
 use serde_json::Value;
+use time::Date;
+use time::PrimitiveDateTime;
+use time::Time;
+use time::UtcDateTime;
 use url::Url;
 
 /// Caps parser work and derived allocations while retaining long-limit cases.
@@ -71,10 +70,10 @@ fuzz_target!(|data: &[u8]| {
     exercise_conversion::<f64>(&converter, &options);
     exercise_conversion::<BigInt>(&converter, &options);
     exercise_conversion::<BigDecimal>(&converter, &options);
-    exercise_conversion::<NaiveDate>(&converter, &options);
-    exercise_conversion::<NaiveTime>(&converter, &options);
-    exercise_conversion::<NaiveDateTime>(&converter, &options);
-    exercise_conversion::<DateTime<Utc>>(&converter, &options);
+    exercise_conversion::<Date>(&converter, &options);
+    exercise_conversion::<Time>(&converter, &options);
+    exercise_conversion::<PrimitiveDateTime>(&converter, &options);
+    exercise_conversion::<UtcDateTime>(&converter, &options);
     exercise_conversion::<Duration>(&converter, &options);
     exercise_conversion::<Url>(&converter, &options);
     exercise_conversion::<Value>(&converter, &options);

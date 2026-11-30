@@ -33,14 +33,14 @@ macro_rules! for_each_data_type_mapping {
             (Float32, f32, copy),
             (Float64, f64, copy),
             (String, ::std::string::String, string),
-            #[cfg(feature = "chrono")]
-            (Date, ::chrono::NaiveDate, copy),
-            #[cfg(feature = "chrono")]
-            (Time, ::chrono::NaiveTime, copy),
-            #[cfg(feature = "chrono")]
-            (DateTime, ::chrono::NaiveDateTime, copy),
-            #[cfg(feature = "chrono")]
-            (Instant, ::chrono::DateTime<::chrono::Utc>, copy),
+            #[cfg(feature = "time")]
+            (Date, ::time::Date, copy),
+            #[cfg(feature = "time")]
+            (Time, ::time::Time, copy),
+            #[cfg(feature = "time")]
+            (DateTime, ::time::PrimitiveDateTime, copy),
+            #[cfg(feature = "time")]
+            (Instant, ::time::UtcDateTime, copy),
             #[cfg(feature = "big-integer")]
             (BigInteger, ::num_bigint::BigInt, cow),
             #[cfg(feature = "big-decimal")]

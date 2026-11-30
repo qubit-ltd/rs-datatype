@@ -9,18 +9,18 @@
 
 use std::borrow::Cow;
 
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::Datelike;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
+#[cfg(feature = "time")]
+use time::format_description::well_known::Rfc3339;
+#[cfg(feature = "time")]
+use time::macros::format_description;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -42,22 +42,37 @@ use crate::converter::DataFormat;
 use crate::converter::InvalidValueReason;
 use crate::datatype::DataType;
 
-/// Validates the four-digit year required by canonical temporal text.
+/// Formats a UTC instant as canonical RFC 3339 text with a `+00:00` offset.
+///
+/// Fractional seconds are included only when nonzero, with nanosecond
+/// precision preserved.
 ///
 /// # Parameters
 ///
-/// * `source` - Temporal source retained in a conversion error.
-/// * `year` - Proleptic Gregorian year to validate.
+/// * `value` - UTC instant to format.
+#[cfg(feature = "time")]
+fn format_utc_instant(value: UtcDateTime) -> String {
+    let format = if value.nanosecond() == 0 {
+        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]")
+    } else {
+        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]")
+    };
+    let mut output = value.format(format).expect("UTC instant format is valid");
+    output.push_str("+00:00");
+    output
+}
+
+/// Rejects temporal years outside the canonical four-digit range.
 ///
-/// # Returns
+/// # Parameters
 ///
-/// `Ok(())` when `year` is in the canonical `0000..=9999` range.
+/// * `source` - Source value used to construct a conversion error.
+/// * `year` - Calendar year to validate.
 ///
 /// # Errors
 ///
-/// Returns an out-of-range conversion error for a negative year or a year
-/// greater than 9999.
-#[cfg(feature = "chrono")]
+/// Returns an out-of-range conversion error when `year` is outside `0..=9999`.
+#[cfg(feature = "time")]
 #[inline]
 fn validate_canonical_temporal_year(source: &DataConverter<'_>, year: i32) -> Result<(), DataConversionError> {
     if (0..=9_999).contains(&year) {
@@ -105,8 +120,6 @@ fn format_display_source(
         DataConverter::BigInteger(value) => writer.write_display(value).map(|()| true),
         #[cfg(feature = "big-decimal")]
         DataConverter::BigDecimal(value) => writer.write_display(value).map(|()| true),
-        #[cfg(feature = "chrono")]
-        DataConverter::Time(value) => writer.write_display(value).map(|()| true),
         #[cfg(feature = "url")]
         DataConverter::Url(value) => writer.write_display(value).map(|()| true),
         #[cfg(feature = "json")]
@@ -146,8 +159,6 @@ fn is_display_source(source: &DataConverter<'_>) -> bool {
         DataConverter::BigInteger(_) => true,
         #[cfg(feature = "big-decimal")]
         DataConverter::BigDecimal(_) => true,
-        #[cfg(feature = "chrono")]
-        DataConverter::Time(_) => true,
         #[cfg(feature = "url")]
         DataConverter::Url(_) => true,
         #[cfg(feature = "json")]
@@ -265,20 +276,42 @@ impl BuiltinDataConversionTarget for String {
         }
         match source {
             DataConverter::Unset(_) => Err(source.missing(DataType::String)),
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
             DataConverter::Date(value) => {
                 validate_canonical_temporal_year(source, value.year())?;
-                context.write_string(|writer| writer.write_display(&value.format("%Y-%m-%d")))
+                context.write_string(|writer| {
+                    writer.write_str(
+                        &value
+                            .format(format_description!("[year]-[month]-[day]"))
+                            .expect("date format is valid"),
+                    )
+                })
             }
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
+            DataConverter::Time(value) => {
+                let format = if value.nanosecond() == 0 {
+                    format_description!("[hour]:[minute]:[second]")
+                } else {
+                    format_description!("[hour]:[minute]:[second].[subsecond]")
+                };
+                context.write_string(|writer| writer.write_str(&value.format(format).expect("time format is valid")))
+            }
+            #[cfg(feature = "time")]
             DataConverter::DateTime(value) => {
                 validate_canonical_temporal_year(source, value.year())?;
-                context.write_string(|writer| writer.write_display(&value.format("%Y-%m-%dT%H:%M:%S%.f")))
+                context.write_string(|writer| {
+                    let format = if value.nanosecond() == 0 {
+                        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]")
+                    } else {
+                        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]")
+                    };
+                    writer.write_str(&value.format(format).expect("datetime format is valid"))
+                })
             }
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
             DataConverter::Instant(value) => {
                 validate_canonical_temporal_year(source, value.year())?;
-                context.write_string(|writer| writer.write_display(&value.format("%+")))
+                context.write_string(|writer| writer.write_str(&format_utc_instant(*value)))
             }
             DataConverter::Duration(value) => {
                 let (units, suffix) = duration_text_parts(*value, options)?;
@@ -346,7 +379,7 @@ impl BuiltinDataConversionTarget for String {
 }
 
 /// Implements a canonical temporal target from text or an identical source.
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 macro_rules! impl_text_or_copy_target {
     ($target:ty, $variant:ident, $data_type:expr, $format:literal, $parser:expr) => {
         impl BuiltinDataConversionTarget for $target {
@@ -402,7 +435,7 @@ macro_rules! impl_text_or_copy_target {
 ///
 /// `true` when every field contains only ASCII digits and both separators are
 /// in their canonical positions.
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 #[must_use]
 fn has_canonical_date_shape(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -426,7 +459,7 @@ fn has_canonical_date_shape(value: &str) -> bool {
 ///
 /// `true` when every field contains only ASCII digits and both separators are
 /// in their canonical positions.
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 #[must_use]
 fn has_canonical_time_shape(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -449,13 +482,13 @@ fn has_canonical_time_shape(value: &str) -> bool {
 /// # Returns
 ///
 /// `Some` for a valid ten-byte `YYYY-MM-DD` value, otherwise `None`.
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 #[inline]
-fn parse_date(value: &str) -> Option<NaiveDate> {
+fn parse_date(value: &str) -> Option<Date> {
     if !has_canonical_date_shape(value) {
         return None;
     }
-    NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()
+    Date::parse(value, format_description!("[year]-[month]-[day]")).ok()
 }
 
 /// Parses a canonical time with at most nine fractional digits.
@@ -468,8 +501,8 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
 ///
 /// `Some` for `HH:MM:SS` with an optional non-empty fraction of at most nine
 /// digits, otherwise `None`.
-#[cfg(feature = "chrono")]
-fn parse_time(value: &str) -> Option<NaiveTime> {
+#[cfg(feature = "time")]
+fn parse_time(value: &str) -> Option<Time> {
     let (whole, fraction) = value
         .split_once('.')
         .map_or((value, None), |(whole, fraction)| (whole, Some(fraction)));
@@ -480,7 +513,12 @@ fn parse_time(value: &str) -> Option<NaiveTime> {
     {
         return None;
     }
-    NaiveTime::parse_from_str(value, "%H:%M:%S%.f").ok()
+    let format = if fraction.is_some() {
+        format_description!("[hour]:[minute]:[second].[subsecond]")
+    } else {
+        format_description!("[hour]:[minute]:[second]")
+    };
+    Time::parse(value, format).ok()
 }
 
 /// Parses a canonical local date-time with a required `T` separator.
@@ -493,11 +531,11 @@ fn parse_time(value: &str) -> Option<NaiveTime> {
 ///
 /// `Some` when canonical date and time components form a valid local
 /// date-time, otherwise `None`.
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 #[inline]
-fn parse_datetime(value: &str) -> Option<NaiveDateTime> {
+fn parse_datetime(value: &str) -> Option<PrimitiveDateTime> {
     let (date, time) = value.split_once('T')?;
-    Some(NaiveDateTime::new(parse_date(date)?, parse_time(time)?))
+    Some(PrimitiveDateTime::new(parse_date(date)?, parse_time(time)?))
 }
 
 /// Parses an RFC 3339 instant while enforcing nanosecond text precision.
@@ -510,34 +548,32 @@ fn parse_datetime(value: &str) -> Option<NaiveDateTime> {
 ///
 /// `Some` for a valid timestamp with at most nine fractional second digits,
 /// normalized to UTC; otherwise `None`.
-#[cfg(feature = "chrono")]
-fn parse_instant(value: &str) -> Option<DateTime<Utc>> {
+#[cfg(feature = "time")]
+fn parse_instant(value: &str) -> Option<UtcDateTime> {
     if value
         .split_once('.')
         .is_some_and(|(_, fraction)| fraction.bytes().take_while(u8::is_ascii_digit).count() > 9)
     {
         return None;
     }
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|value| value.with_timezone(&Utc))
+    UtcDateTime::parse(value, &Rfc3339).ok()
 }
 
-#[cfg(feature = "chrono")]
-impl_text_or_copy_target!(NaiveDate, Date, DataType::Date, "YYYY-MM-DD", parse_date);
-#[cfg(feature = "chrono")]
-impl_text_or_copy_target!(NaiveTime, Time, DataType::Time, "HH:MM:SS[.fraction]", parse_time);
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
+impl_text_or_copy_target!(Date, Date, DataType::Date, "YYYY-MM-DD", parse_date);
+#[cfg(feature = "time")]
+impl_text_or_copy_target!(Time, Time, DataType::Time, "HH:MM:SS[.fraction]", parse_time);
+#[cfg(feature = "time")]
 impl_text_or_copy_target!(
-    NaiveDateTime,
+    PrimitiveDateTime,
     DateTime,
     DataType::DateTime,
     "YYYY-MM-DDTHH:MM:SS[.fraction]",
     parse_datetime
 );
 
-#[cfg(feature = "chrono")]
-impl BuiltinDataConversionTarget for DateTime<Utc> {
+#[cfg(feature = "time")]
+impl BuiltinDataConversionTarget for UtcDateTime {
     /// Converts a borrowed runtime value to a UTC instant.
     ///
     /// # Parameters

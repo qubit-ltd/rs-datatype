@@ -9,8 +9,6 @@
 
 use std::time::Duration;
 
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use proptest::prop_assert_eq;
@@ -33,6 +31,8 @@ use qubit_datatype::InvalidValueReason;
 use qubit_datatype::NumericConversionPolicy;
 use qubit_datatype::SuffixlessDurationPolicy;
 use qubit_datatype::converter::DataConversionErrorKind;
+#[cfg(feature = "time")]
+use time::Date;
 
 /// Test Duration string formatting and parsing.
 #[test]
@@ -420,13 +420,13 @@ fn test_data_converter_duration_big_integer_conversion_uses_configured_unit() {
     );
 }
 
-/// Tests Chrono values remain unsupported Duration sources.
-#[cfg(feature = "chrono")]
+/// Tests time values remain unsupported Duration sources.
+#[cfg(feature = "time")]
 #[test]
-fn test_data_converter_duration_rejects_chrono_source() {
+fn test_data_converter_duration_rejects_time_source() {
     assert!(matches!(
         DataConverter::from(
-            NaiveDate::from_ymd_opt(2026, 5, 1).expect("test date")
+            Date::from_calendar_date(2026, time::Month::May, 1).expect("test date")
         )
         .to::<Duration>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Unsupported

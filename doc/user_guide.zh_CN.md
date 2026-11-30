@@ -1,6 +1,6 @@
 # Qubit Datatype 用户手册
 
-[English user guide](user_guide.md) · 适用于 `qubit-datatype` 0.15.0
+[English user guide](user_guide.md) · 适用于 `qubit-datatype` 0.16.0
 
 本手册面向需要把配置、协议或数据接入值转换为 Rust 强类型的应用开发者。它说明如何
 显式控制精度、可接受的文本格式和资源消耗；项目能力概览请看
@@ -14,7 +14,7 @@
 目标类型组合自动变得可转换。
 
 默认 feature 提供 `DataType`、`DataTypeOf`、`NumberRef` 和数值比较。启用 `duration`
-可使用 Duration 文本与 Serde 适配器；启用 `converter` 可进行运行时转换。`chrono`、
+可使用 Duration 文本与 Serde 适配器；启用 `converter` 可进行运行时转换。`time`、
 `big-integer`、`big-decimal`、`url`、`json` 等富类型 feature 会增加相应映射，但只有与
 `converter` 一同启用时才参与转换。
 
@@ -45,11 +45,11 @@
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.15", default-features = false, features = ["converter"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["converter"] }
 ```
 
 `converter` 已包含 `duration`。如果只需要 `DataType` 和 `NumberRef`，使用不带可选
-feature 的 `qubit-datatype = "0.15"` 即可。
+feature 的 `qubit-datatype = "0.16"` 即可。
 
 ### 核心工作流
 
@@ -108,7 +108,7 @@ fn main() -> Result<(), DataConversionError> {
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.15", default-features = false, features = ["converter", "big-integer"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "big-integer"] }
 num-bigint = "0.4"
 ```
 
@@ -148,7 +148,7 @@ fn main() {
 独立于转换会话，不受其中的转换预算计量；详见[比较不同数值表示](#比较不同数值表示)。
 
 各 builder 方法的具体约定及生效阶段见
-[`NumericConversionLimits` API 文档](https://docs.rs/qubit-datatype/0.15.0/qubit_datatype/struct.NumericConversionLimits.html)。
+[`NumericConversionLimits` API 文档](https://docs.rs/qubit-datatype/0.16.0/qubit_datatype/struct.NumericConversionLimits.html)。
 
 ## 进阶用法
 
@@ -337,7 +337,7 @@ Serde 字段应按 wire contract 选择适配器：
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.15", default-features = false, features = ["duration"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["duration"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ```
@@ -389,7 +389,7 @@ fn main() {
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.15", default-features = false, features = ["converter", "json"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "json"] }
 serde_json = "1.0"
 ```
 
@@ -479,10 +479,10 @@ fn main() {
 
 ### 精确处理 Instant 文本
 
-启用 `chrono` 后，RFC 3339 Instant 文本的小数部分最多允许 9 位。所有转换策略都遵守这一
+启用 `time` 后，RFC 3339 Instant 文本的小数部分最多允许 9 位。所有转换策略都遵守这一
 规则，超出的位数即使全是尾随零也会被拒绝。例如，`.123456789Z` 可以解析，
 `.1234567890Z` 则不可以。上游数据若带有更高精度，应先按领域规则明确舍入或截断，再进行
-转换；也可以直接传入已经构造好的 `DateTime<Utc>`。
+转换；也可以直接传入已经构造好的 `UtcDateTime`。
 
 ## 错误与诊断
 

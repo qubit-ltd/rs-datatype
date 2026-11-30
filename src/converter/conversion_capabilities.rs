@@ -59,7 +59,7 @@ impl ConversionCapabilities {
     pub const fn is_available(self, data_type: DataType) -> bool {
         match data_type {
             DataType::Date | DataType::Time | DataType::DateTime | DataType::Instant => {
-                cfg!(feature = "chrono")
+                cfg!(feature = "time")
             }
             DataType::BigInteger => cfg!(feature = "big-integer"),
             DataType::BigDecimal => cfg!(feature = "big-decimal"),

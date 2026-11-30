@@ -14,16 +14,6 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use qubit_datatype::ConversionLimits;
@@ -34,6 +24,14 @@ use qubit_datatype::DataType;
 use qubit_datatype::InvalidValueReason;
 use qubit_datatype::StringConversionPolicy;
 use qubit_datatype::converter::DataConversionErrorKind;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -58,7 +56,7 @@ fn assert_invalid_syntax<T>(result: Result<T, DataConversionError>, to: DataType
 ///
 /// * `result` - String conversion result to inspect.
 /// * `from` - Expected temporal source type.
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn assert_non_canonical_year_rejected(result: Result<String, DataConversionError>, from: DataType) {
     assert_eq!(
         result,
@@ -82,40 +80,49 @@ fn test_data_converter_canonical_char_without_optional_features() {
 }
 
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_data_converter_canonical_temporal_text_formats() {
+    for boundary in ["0000-01-01", "9999-12-31"] {
+        let date = DataConverter::from(boundary)
+            .to::<Date>()
+            .expect("canonical boundary date should parse");
+        assert_eq!(DataConverter::from(date).to::<String>(), Ok(boundary.to_owned()));
+    }
+    for invalid in ["2026-02-30", "2026-13-01", "10000-01-01", "-001-01-01"] {
+        assert!(DataConverter::from(invalid).to::<Date>().is_err(), "{invalid}");
+    }
     assert_eq!(
         DataConverter::from("2026-07-12")
-            .to::<NaiveDate>()
+            .to::<Date>()
             .expect("canonical date should parse"),
-        NaiveDate::from_ymd_opt(2026, 7, 12).expect("test date should be valid"),
+        Date::from_calendar_date(2026, time::Month::July, 12).expect("test date should be valid"),
     );
     assert_eq!(
         DataConverter::from("10:11:12.123456789")
-            .to::<NaiveTime>()
+            .to::<Time>()
             .expect("canonical time should parse"),
-        NaiveTime::from_hms_nano_opt(10, 11, 12, 123_456_789).expect("test time should be valid"),
+        Time::from_hms_nano(10, 11, 12, 123_456_789).expect("test time should be valid"),
     );
     assert_eq!(
         DataConverter::from("2026-07-12T10:11:12")
-            .to::<NaiveDateTime>()
+            .to::<PrimitiveDateTime>()
             .expect("canonical local datetime should parse"),
-        NaiveDate::from_ymd_opt(2026, 7, 12)
-            .expect("test date should be valid")
-            .and_hms_opt(10, 11, 12)
-            .expect("test datetime should be valid"),
+        PrimitiveDateTime::new(
+            Date::from_calendar_date(2026, time::Month::July, 12).expect("test date should be valid"),
+            Time::from_hms(10, 11, 12).expect("test time should be valid"),
+        ),
     );
     assert_eq!(
         DataConverter::from("2026-07-12T18:11:12+08:00")
-            .to::<DateTime<Utc>>()
-            .expect("RFC 3339 instant should parse")
-            .to_rfc3339(),
-        "2026-07-12T10:11:12+00:00",
+            .to::<UtcDateTime>()
+            .expect("RFC 3339 instant should parse"),
+        UtcDateTime::parse("2026-07-12T10:11:12Z", &time::format_description::well_known::Rfc3339)
+            .expect("canonical UTC instant should parse"),
     );
 }
 
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_instant_fraction_precision_boundary() {
     let profiles = [
         ConversionPolicy::default(),
@@ -126,25 +133,38 @@ fn test_instant_fraction_precision_boundary() {
         ("2026-07-12T10:11:12Z", 0),
         ("2026-07-12T10:11:12.1Z", 100_000_000),
         ("2026-07-12T10:11:12.123456789Z", 123_456_789),
-        ("2026-07-12T10:11:12.123456789+08:00", 123_456_789),
+        ("2026-07-12T18:11:12.123456789+08:00", 123_456_789),
+        ("2026-07-12T08:11:12.123456789-02:00", 123_456_789),
     ];
     for (text, nanos) in accepted {
         for policy in &profiles {
             for converted in [
                 DataConverter::from(text)
-                    .to_with::<DateTime<Utc>>(policy, ConversionLimits::default_ref())
+                    .to_with::<UtcDateTime>(policy, ConversionLimits::default_ref())
                     .expect("up to nine fractional digits should parse"),
                 DataConverter::from(text)
-                    .into_target_with::<DateTime<Utc>>(policy, ConversionLimits::default_ref())
+                    .into_target_with::<UtcDateTime>(policy, ConversionLimits::default_ref())
                     .expect("consuming parse should accept up to nine fractional digits"),
             ] {
-                assert_eq!(converted.timestamp_subsec_nanos(), nanos, "{text}");
-                assert_eq!(converted.offset(), &Utc, "{text}");
-                if text.ends_with("+08:00") {
-                    assert_eq!(converted.to_rfc3339(), "2026-07-12T02:11:12.123456789+00:00");
-                }
+                assert_eq!(converted.nanosecond(), nanos, "{text}");
             }
         }
+    }
+
+    let canonical = UtcDateTime::parse(
+        "2026-07-12T10:11:12.123456789Z",
+        &time::format_description::well_known::Rfc3339,
+    )
+    .expect("canonical UTC instant should parse");
+    for offset_text in [
+        "2026-07-12T18:11:12.123456789+08:00",
+        "2026-07-12T08:11:12.123456789-02:00",
+    ] {
+        assert_eq!(
+            DataConverter::from(offset_text).to::<UtcDateTime>(),
+            Ok(canonical),
+            "offset must normalize to the same UTC instant: {offset_text}",
+        );
     }
 
     let rejected = [
@@ -156,8 +176,8 @@ fn test_instant_fraction_precision_boundary() {
     for text in rejected {
         for policy in &profiles {
             for result in [
-                DataConverter::from(text).to_with::<DateTime<Utc>>(policy, ConversionLimits::default_ref()),
-                DataConverter::from(text).into_target_with::<DateTime<Utc>>(policy, ConversionLimits::default_ref()),
+                DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
+                DataConverter::from(text).into_target_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
             ] {
                 assert!(
                     matches!(
@@ -246,37 +266,33 @@ fn test_data_converter_canonical_duration_text() {
 
 /// Test parser-internal rejection branches for canonical temporal formats.
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_data_converter_temporal_parsers_reject_invalid_components() {
     for value in ["2026-7-12", "2026-13-40"] {
-        assert!(DataConverter::from(value).to::<NaiveDate>().is_err());
+        assert!(DataConverter::from(value).to::<Date>().is_err());
     }
     for value in ["1:02:03", "01:02:03.", "01:02:03.a", "25:00:00"] {
-        assert!(DataConverter::from(value).to::<NaiveTime>().is_err());
+        assert!(DataConverter::from(value).to::<Time>().is_err());
     }
     for value in ["2026-13-40T01:02:03", "2026-07-12T25:00:00", "2026-07-12T01:02:03.a"] {
-        assert!(DataConverter::from(value).to::<NaiveDateTime>().is_err());
+        assert!(DataConverter::from(value).to::<PrimitiveDateTime>().is_err());
     }
 }
 
 /// Verifies fixed-width temporal parsers reject non-canonical byte shapes.
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_data_converter_temporal_parsers_reject_noncanonical_byte_shapes() {
     for value in ["2026- 7-12", "+001-01-01"] {
-        assert_invalid_syntax(
-            DataConverter::from(value).to::<NaiveDate>(),
-            DataType::Date,
-            "YYYY-MM-DD",
-        );
+        assert_invalid_syntax(DataConverter::from(value).to::<Date>(), DataType::Date, "YYYY-MM-DD");
     }
     assert_invalid_syntax(
-        DataConverter::from(" 1:02:03").to::<NaiveTime>(),
+        DataConverter::from(" 1:02:03").to::<Time>(),
         DataType::Time,
         "HH:MM:SS[.fraction]",
     );
     assert_invalid_syntax(
-        DataConverter::from("2026- 7-12T 1:02:03").to::<NaiveDateTime>(),
+        DataConverter::from("2026- 7-12T 1:02:03").to::<PrimitiveDateTime>(),
         DataType::DateTime,
         "YYYY-MM-DDTHH:MM:SS[.fraction]",
     );
@@ -359,12 +375,12 @@ fn test_data_converter_string_target_accepts_core_value_sources() {
 }
 
 #[test]
-#[cfg(feature = "chrono")]
-fn test_data_converter_string_target_accepts_chrono_sources() {
-    let date = NaiveDate::from_ymd_opt(2026, 5, 1).expect("test date should be valid");
-    let time = NaiveTime::from_hms_opt(12, 30, 45).expect("test time should be valid");
-    let datetime = NaiveDateTime::new(date, time);
-    let instant = DateTime::<Utc>::from_naive_utc_and_offset(datetime, Utc);
+#[cfg(feature = "time")]
+fn test_data_converter_string_target_accepts_time_sources() {
+    let date = Date::from_calendar_date(2026, time::Month::May, 1).expect("test date should be valid");
+    let time = Time::from_hms(12, 30, 45).expect("test time should be valid");
+    let datetime = PrimitiveDateTime::new(date, time);
+    let instant = datetime.assume_utc().to_utc();
     assert_eq!(DataConverter::from(date).to::<String>().unwrap(), "2026-05-01");
     assert_eq!(DataConverter::from(time).to::<String>().unwrap(), "12:30:45");
     assert_eq!(
@@ -376,9 +392,9 @@ fn test_data_converter_string_target_accepts_chrono_sources() {
         "2026-05-01T12:30:45+00:00",
     );
 
-    let fractional_time = NaiveTime::from_hms_nano_opt(12, 30, 45, 123_456_789).expect("test time should be valid");
-    let fractional_datetime = NaiveDateTime::new(date, fractional_time);
-    let fractional_instant = DateTime::<Utc>::from_naive_utc_and_offset(fractional_datetime, Utc);
+    let fractional_time = Time::from_hms_nano(12, 30, 45, 123_456_789).expect("test time should be valid");
+    let fractional_datetime = PrimitiveDateTime::new(date, fractional_time);
+    let fractional_instant = fractional_datetime.assume_utc().to_utc();
     assert_eq!(
         DataConverter::from(fractional_time).to::<String>().unwrap(),
         "12:30:45.123456789",
@@ -392,7 +408,7 @@ fn test_data_converter_string_target_accepts_chrono_sources() {
         "2026-05-01T12:30:45.123456789+00:00",
     );
 
-    let millisecond_time = NaiveTime::from_hms_milli_opt(12, 30, 45, 123).expect("test time should be valid");
+    let millisecond_time = Time::from_hms_milli(12, 30, 45, 123).expect("test time should be valid");
     assert_eq!(
         DataConverter::from(millisecond_time).to::<String>().unwrap(),
         "12:30:45.123",
@@ -453,66 +469,66 @@ fn test_data_converter_string_target_accepts_json_and_map_sources() {
     );
 }
 
-/// Test direct strict conversions for chrono target types.
+/// Test direct strict conversions for time target types.
 #[test]
-#[cfg(feature = "chrono")]
-fn test_data_converter_strict_chrono_targets_cover_success_and_errors() {
-    let date = NaiveDate::from_ymd_opt(2026, 5, 1).expect("test date should be valid");
-    let time = NaiveTime::from_hms_opt(12, 30, 45).expect("test time should be valid");
-    let datetime = NaiveDateTime::new(date, time);
-    let instant = DateTime::<Utc>::from_naive_utc_and_offset(datetime, Utc);
+#[cfg(feature = "time")]
+fn test_data_converter_strict_time_targets_cover_success_and_errors() {
+    let date = Date::from_calendar_date(2026, time::Month::May, 1).expect("test date should be valid");
+    let time = Time::from_hms(12, 30, 45).expect("test time should be valid");
+    let datetime = PrimitiveDateTime::new(date, time);
+    let instant = datetime.assume_utc().to_utc();
 
     assert_eq!(
         DataConverter::from(date)
-            .to::<NaiveDate>()
+            .to::<Date>()
             .expect("date conversion should succeed"),
         date
     );
     assert_eq!(
         DataConverter::from(time)
-            .to::<NaiveTime>()
+            .to::<Time>()
             .expect("time conversion should succeed"),
         time
     );
     assert_eq!(
         DataConverter::from(datetime)
-            .to::<NaiveDateTime>()
+            .to::<PrimitiveDateTime>()
             .expect("naive date-time conversion should succeed"),
         datetime
     );
     assert_eq!(
         DataConverter::from(instant)
-            .to::<DateTime<Utc>>()
+            .to::<UtcDateTime>()
             .expect("UTC date-time conversion should succeed"),
         instant
     );
     assert!(matches!(
-        DataConverter::Unset(DataType::Date).to::<NaiveDate>(),
+        DataConverter::Unset(DataType::Date).to::<Date>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Missing
     ));
-    assert_eq!(DataConverter::from("2026-05-01").to::<NaiveDate>(), Ok(date));
+    assert_eq!(DataConverter::from("2026-05-01").to::<Date>(), Ok(date));
     assert!(matches!(
-        DataConverter::Unset(DataType::Time).to::<NaiveTime>(),
+        DataConverter::Unset(DataType::Time).to::<Time>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Missing
     ));
     assert!(matches!(
-        DataConverter::from(1i32).to::<NaiveTime>(),
+        DataConverter::from(1i32).to::<Time>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Unsupported
     ));
     assert!(matches!(
-        DataConverter::Unset(DataType::DateTime).to::<NaiveDateTime>(),
+        DataConverter::Unset(DataType::DateTime).to::<PrimitiveDateTime>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Missing
     ));
     assert!(matches!(
-        DataConverter::from(1i32).to::<NaiveDateTime>(),
+        DataConverter::from(1i32).to::<PrimitiveDateTime>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Unsupported
     ));
     assert!(matches!(
-        DataConverter::Unset(DataType::Instant).to::<DateTime<Utc>>(),
+        DataConverter::Unset(DataType::Instant).to::<UtcDateTime>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Missing
     ));
     assert!(matches!(
-        DataConverter::from(1i32).to::<DateTime<Utc>>(),
+        DataConverter::from(1i32).to::<UtcDateTime>(),
         Err(conversion_error) if conversion_error.kind() == DataConversionErrorKind::Unsupported
     ));
 }
@@ -557,34 +573,34 @@ fn test_data_converter_strict_string_map_target() {
 
 /// Test temporal conversions with strict target behavior.
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_data_converter_temporal_and_complex_conversions() {
-    let date = NaiveDate::from_ymd_opt(2026, 5, 1).expect("test date should be valid");
-    let time = NaiveTime::from_hms_opt(12, 30, 45).expect("test time should be valid");
-    let datetime = NaiveDateTime::new(date, time);
-    let instant = DateTime::<Utc>::from_naive_utc_and_offset(datetime, Utc);
+    let date = Date::from_calendar_date(2026, time::Month::May, 1).expect("test date should be valid");
+    let time = Time::from_hms(12, 30, 45).expect("test time should be valid");
+    let datetime = PrimitiveDateTime::new(date, time);
+    let instant = datetime.assume_utc().to_utc();
 
     assert_eq!(
         DataConverter::from(date)
-            .to::<NaiveDate>()
+            .to::<Date>()
             .expect("date should convert strictly"),
         date
     );
     assert_eq!(
         DataConverter::from(time)
-            .to::<NaiveTime>()
+            .to::<Time>()
             .expect("time should convert strictly"),
         time
     );
     assert_eq!(
         DataConverter::from(datetime)
-            .to::<NaiveDateTime>()
+            .to::<PrimitiveDateTime>()
             .expect("datetime should convert strictly"),
         datetime
     );
     assert_eq!(
         DataConverter::from(instant)
-            .to::<DateTime<Utc>>()
+            .to::<UtcDateTime>()
             .expect("instant should convert strictly"),
         instant
     );
@@ -598,37 +614,31 @@ fn test_data_converter_temporal_and_complex_conversions() {
 
 /// Verifies date formatting rejects years outside the canonical four digits.
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_date_to_string_rejects_non_canonical_years() {
-    for year in [-1, 10_000] {
-        let date = NaiveDate::from_ymd_opt(year, 1, 1).expect("test date should be valid in Chrono");
-        assert_non_canonical_year_rejected(DataConverter::from(date).to::<String>(), DataType::Date);
-    }
+    let date = Date::from_calendar_date(-1, time::Month::January, 1).expect("test date should be valid in time");
+    assert_non_canonical_year_rejected(DataConverter::from(date).to::<String>(), DataType::Date);
 }
 
 /// Verifies local date-time formatting rejects non-canonical years.
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_datetime_to_string_rejects_non_canonical_years() {
-    let time = NaiveTime::from_hms_opt(0, 0, 0).expect("test time should be valid");
-    for year in [-1, 10_000] {
-        let date = NaiveDate::from_ymd_opt(year, 1, 1).expect("test date should be valid in Chrono");
-        let datetime = NaiveDateTime::new(date, time);
-        assert_non_canonical_year_rejected(DataConverter::from(datetime).to::<String>(), DataType::DateTime);
-    }
+    let time = Time::from_hms(0, 0, 0).expect("test time should be valid");
+    let date = Date::from_calendar_date(-1, time::Month::January, 1).expect("test date should be valid in time");
+    let datetime = PrimitiveDateTime::new(date, time);
+    assert_non_canonical_year_rejected(DataConverter::from(datetime).to::<String>(), DataType::DateTime);
 }
 
 /// Verifies UTC instant formatting rejects non-canonical years.
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_instant_to_string_rejects_non_canonical_years() {
-    let time = NaiveTime::from_hms_opt(0, 0, 0).expect("test time should be valid");
-    for year in [-1, 10_000] {
-        let date = NaiveDate::from_ymd_opt(year, 1, 1).expect("test date should be valid in Chrono");
-        let datetime = NaiveDateTime::new(date, time);
-        let instant = DateTime::<Utc>::from_naive_utc_and_offset(datetime, Utc);
-        assert_non_canonical_year_rejected(DataConverter::from(instant).to::<String>(), DataType::Instant);
-    }
+    let time = Time::from_hms(0, 0, 0).expect("test time should be valid");
+    let date = Date::from_calendar_date(-1, time::Month::January, 1).expect("test date should be valid in time");
+    let datetime = PrimitiveDateTime::new(date, time);
+    let instant = datetime.assume_utc().to_utc();
+    assert_non_canonical_year_rejected(DataConverter::from(instant).to::<String>(), DataType::Instant);
 }
 
 /// Verifies consuming String conversion reuses owned storage and still applies

@@ -11,20 +11,18 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 #[cfg(feature = "json")]
 use serde_json::Value;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -230,28 +228,28 @@ pub enum DataConverter<'a> {
         Cow<'a, str>,
     ),
     /// Calendar date without a time zone.
-    #[cfg(feature = "chrono")]
+    #[cfg(feature = "time")]
     Date(
         /// Calendar date without a time zone.
-        NaiveDate,
+        Date,
     ),
     /// Clock time without a date or time zone.
-    #[cfg(feature = "chrono")]
+    #[cfg(feature = "time")]
     Time(
         /// Clock time without a date or time zone.
-        NaiveTime,
+        Time,
     ),
     /// Local date and time without a time zone.
-    #[cfg(feature = "chrono")]
+    #[cfg(feature = "time")]
     DateTime(
         /// Local date and time without a time zone.
-        NaiveDateTime,
+        PrimitiveDateTime,
     ),
     /// UTC instant.
-    #[cfg(feature = "chrono")]
+    #[cfg(feature = "time")]
     Instant(
         /// UTC instant.
-        DateTime<Utc>,
+        UtcDateTime,
     ),
     /// Non-negative span represented by [`Duration`].
     Duration(
@@ -554,13 +552,13 @@ impl<'source> DataConverter<'source> {
             Self::BigInteger(value) => DataConverter::BigInteger(Cow::Borrowed(value.as_ref())),
             #[cfg(feature = "big-decimal")]
             Self::BigDecimal(value) => DataConverter::BigDecimal(Cow::Borrowed(value.as_ref())),
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
             Self::Date(value) => Self::Date(*value),
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
             Self::Time(value) => Self::Time(*value),
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
             Self::DateTime(value) => Self::DateTime(*value),
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
             Self::Instant(value) => Self::Instant(*value),
             Self::Duration(value) => Self::Duration(*value),
             #[cfg(feature = "url")]

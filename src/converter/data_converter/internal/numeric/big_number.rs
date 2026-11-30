@@ -707,7 +707,7 @@ impl BuiltinDataConversionTarget for BigDecimal {
             DataConverter::String(value) => parse_big_decimal(source, value, options, limits),
             DataConverter::Unset(_) => Err(source.missing(DataType::BigDecimal)),
             DataConverter::Duration(_) | DataConverter::StringMap(_) => Err(source.unsupported(DataType::BigDecimal)),
-            #[cfg(feature = "chrono")]
+            #[cfg(feature = "time")]
             DataConverter::Date(_)
             | DataConverter::Time(_)
             | DataConverter::DateTime(_)

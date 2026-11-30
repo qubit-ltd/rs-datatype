@@ -17,21 +17,21 @@
 
 ```toml
 [dependencies]
-qubit-datatype = "0.15"
+qubit-datatype = "0.16"
 ```
 
 需要运行时转换时，按服务实际使用的富类型启用 feature：
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.15", default-features = false, features = ["converter", "chrono"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "time"] }
 ```
 
 | Feature | 提供的能力 |
 | --- | --- |
 | `duration` | Duration 单位、带检查的运算、文本编解码、格式化和 Serde 适配器 |
 | `converter` | 运行时标量、字符串、Duration、映射和批量转换；包含 `duration` |
-| `chrono`、`big-integer`、`big-decimal`、`url`、`json` | 对应富类型的映射；需要转换时与 `converter` 组合启用 |
+| `time`、`big-integer`、`big-decimal`、`url`、`json` | 对应富类型的映射；需要转换时与 `converter` 组合启用 |
 | `big-number` | `big-integer` 与 `big-decimal` 的兼容别名 |
 | `all` | `converter` 与全部富类型 feature |
 
@@ -88,9 +88,9 @@ fn main() -> Result<(), DataConversionError> {
 数值文本语法按目标类型区分：`BigDecimal` 保留其解析器接受的下划线形式，整数目标则会拒绝。
 详见[用户手册中的数值文本说明](doc/user_guide.zh_CN.md#profile-与数值文本语法)。
 
-将文本转换为 `chrono::DateTime<Utc>` 时，必须使用带显式时区偏移的 RFC 3339 格式，秒的小数部分最多
+将文本转换为 `time::UtcDateTime` 时，必须使用带显式时区偏移的 RFC 3339 格式，秒的小数部分最多
 9 位。所有转换策略都会拒绝超过 9 位的输入，包括末尾为零的多余位数。请在转换前按领域规则处理舍入，
-或直接传入已构造的 `DateTime<Utc>`。
+或直接传入已构造的 `UtcDateTime`。
 
 `DataType::as_str` 返回、Serde 接受并且 `DataType::ALL` 列出的全小写拼写属于兼容性接口。
 `isize` 和 `usize` 依赖目标平台的表示，因而被有意排除在外。

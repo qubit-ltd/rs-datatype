@@ -12,16 +12,6 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use qubit_datatype::DataConverter;
@@ -29,6 +19,12 @@ use qubit_datatype::DataType;
 use qubit_datatype::DataTypeOf;
 #[cfg(feature = "json")]
 use serde_json::json;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -67,14 +63,14 @@ fn test_data_type_mapping_base_consumers_agree() {
     assert_mapping(map, DataType::StringMap);
 }
 
-/// Tests chrono mappings when the feature is enabled.
+/// Tests time mappings when the feature is enabled.
 #[test]
-#[cfg(feature = "chrono")]
-fn test_data_type_mapping_chrono_consumers_agree() {
-    let date = NaiveDate::from_ymd_opt(2026, 7, 20).expect("test date should be valid");
-    let time = NaiveTime::from_hms_opt(12, 0, 0).expect("test time should be valid");
-    let date_time = NaiveDateTime::new(date, time);
-    let instant = DateTime::<Utc>::from_naive_utc_and_offset(date_time, Utc);
+#[cfg(feature = "time")]
+fn test_data_type_mapping_time_consumers_agree() {
+    let date = Date::from_calendar_date(2026, time::Month::July, 20).expect("test date should be valid");
+    let time = Time::from_hms(12, 0, 0).expect("test time should be valid");
+    let date_time = PrimitiveDateTime::new(date, time);
+    let instant = date_time.assume_utc().to_utc();
 
     assert_mapping(date, DataType::Date);
     assert_mapping(time, DataType::Time);

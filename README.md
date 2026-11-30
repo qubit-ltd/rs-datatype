@@ -20,21 +20,21 @@ The default build has no optional dependencies and provides `DataType`,
 
 ```toml
 [dependencies]
-qubit-datatype = "0.15"
+qubit-datatype = "0.16"
 ```
 
 Enable runtime conversion only with the rich type families your service needs:
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.15", default-features = false, features = ["converter", "chrono"] }
+qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "time"] }
 ```
 
 | Feature | Adds |
 | --- | --- |
 | `duration` | Duration units, checked arithmetic, text codecs, formatting, and Serde adapters |
 | `converter` | Runtime scalar, string, Duration, map, and batch conversion; includes `duration` |
-| `chrono`, `big-integer`, `big-decimal`, `url`, `json` | Corresponding type mappings; combine with `converter` for conversion |
+| `time`, `big-integer`, `big-decimal`, `url`, `json` | Corresponding type mappings; combine with `converter` for conversion |
 | `big-number` | Compatibility alias for `big-integer` and `big-decimal` |
 | `all` | `converter` and every rich-type feature |
 
@@ -99,11 +99,11 @@ Numeric text syntax is target-specific: `BigDecimal` preserves underscore
 forms accepted by its parser, while integer targets reject them. See the
 [numeric text section of the user guide](doc/user_guide.md#profiles-and-numeric-text-syntax).
 
-Text converted to `chrono::DateTime<Utc>` must use RFC 3339 with an explicit
+Text converted to `time::UtcDateTime` must use RFC 3339 with an explicit
 offset and at most nine fractional second digits. Inputs with more digits are
 rejected, including trailing zeros, under every conversion policy. Apply any
 domain-specific rounding before conversion, or pass an already constructed
-`DateTime<Utc>`.
+`UtcDateTime`.
 
 `DataType`'s lowercase spellings, returned by `as_str`, accepted by Serde, and
 listed in `DataType::ALL`, are a compatibility surface. Platform-sized `isize`

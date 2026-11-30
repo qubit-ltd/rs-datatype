@@ -14,22 +14,20 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use qubit_datatype::DataType;
 use qubit_datatype::DataTypeOf;
 #[cfg(feature = "json")]
 use serde_json::Value;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -55,14 +53,14 @@ fn test_data_type_of_primitive_and_standard_types() {
     assert_eq!(HashMap::<String, String>::DATA_TYPE, DataType::StringMap,);
 }
 
-/// Test chrono mappings when the feature is enabled.
+/// Test time mappings when the feature is enabled.
 #[test]
-#[cfg(feature = "chrono")]
-fn test_data_type_of_chrono_types() {
-    assert_eq!(NaiveDate::DATA_TYPE, DataType::Date);
-    assert_eq!(NaiveTime::DATA_TYPE, DataType::Time);
-    assert_eq!(NaiveDateTime::DATA_TYPE, DataType::DateTime);
-    assert_eq!(DateTime::<Utc>::DATA_TYPE, DataType::Instant);
+#[cfg(feature = "time")]
+fn test_data_type_of_time_types() {
+    assert_eq!(Date::DATA_TYPE, DataType::Date);
+    assert_eq!(Time::DATA_TYPE, DataType::Time);
+    assert_eq!(PrimitiveDateTime::DATA_TYPE, DataType::DateTime);
+    assert_eq!(UtcDateTime::DATA_TYPE, DataType::Instant);
 }
 
 /// Test arbitrary-precision integer mapping when the feature is enabled.

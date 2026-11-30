@@ -12,22 +12,20 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 use qubit_datatype::DataConversionError;
 use qubit_datatype::DataConverter;
 use qubit_datatype::DataType;
 use qubit_datatype::converter::DataConversionErrorKind;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -90,12 +88,12 @@ fn test_data_converter_from_impls_cover_all_sources() {
     assert_data_type(DataConverter::from(duration), DataType::Duration);
     assert_data_type(DataConverter::from(&duration), DataType::Duration);
 
-    #[cfg(feature = "chrono")]
+    #[cfg(feature = "time")]
     {
-        let date = NaiveDate::from_ymd_opt(2026, 5, 1).expect("test date should be valid");
-        let time = NaiveTime::from_hms_opt(12, 30, 45).expect("test time should be valid");
-        let datetime = NaiveDateTime::new(date, time);
-        let instant = DateTime::<Utc>::from_naive_utc_and_offset(datetime, Utc);
+        let date = Date::from_calendar_date(2026, time::Month::May, 1).expect("test date should be valid");
+        let time = Time::from_hms(12, 30, 45).expect("test time should be valid");
+        let datetime = PrimitiveDateTime::new(date, time);
+        let instant = datetime.assume_utc().to_utc();
         assert_data_type(DataConverter::from(date), DataType::Date);
         assert_data_type(DataConverter::from(&date), DataType::Date);
         assert_data_type(DataConverter::from(time), DataType::Time);
@@ -165,13 +163,13 @@ fn test_copied_reference_sources_outlive_local_values() {
     assert_eq!(duration.to::<Duration>(), Ok(expected_duration));
 }
 
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 #[test]
-fn test_copied_chrono_references_outlive_local_values() {
-    let expected_date = NaiveDate::from_ymd_opt(2026, 10, 30).expect("valid test date");
-    let expected_time = NaiveTime::from_hms_opt(1, 16, 51).expect("valid test time");
-    let expected_datetime = NaiveDateTime::new(expected_date, expected_time);
-    let expected_instant = DateTime::<Utc>::from_naive_utc_and_offset(expected_datetime, Utc);
+fn test_copied_time_references_outlive_local_values() {
+    let expected_date = Date::from_calendar_date(2026, time::Month::October, 30).expect("valid test date");
+    let expected_time = Time::from_hms(1, 16, 51).expect("valid test time");
+    let expected_datetime = PrimitiveDateTime::new(expected_date, expected_time);
+    let expected_instant = expected_datetime.assume_utc().to_utc();
     let date: DataConverter<'static> = {
         let source = expected_date;
         DataConverter::from(&source)
@@ -188,10 +186,10 @@ fn test_copied_chrono_references_outlive_local_values() {
         let source = expected_instant;
         DataConverter::from(&source)
     };
-    assert_eq!(date.to::<NaiveDate>(), Ok(expected_date));
-    assert_eq!(time.to::<NaiveTime>(), Ok(expected_time));
-    assert_eq!(datetime.to::<NaiveDateTime>(), Ok(expected_datetime));
-    assert_eq!(instant.to::<DateTime<Utc>>(), Ok(expected_instant));
+    assert_eq!(date.to::<Date>(), Ok(expected_date));
+    assert_eq!(time.to::<Time>(), Ok(expected_time));
+    assert_eq!(datetime.to::<PrimitiveDateTime>(), Ok(expected_datetime));
+    assert_eq!(instant.to::<UtcDateTime>(), Ok(expected_instant));
 }
 
 /// Test derived converter traits used by callers and assertions.

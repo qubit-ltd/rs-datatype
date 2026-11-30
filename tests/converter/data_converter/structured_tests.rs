@@ -13,16 +13,6 @@ use std::time::Duration;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
-#[cfg(feature = "chrono")]
-use chrono::DateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
-#[cfg(feature = "chrono")]
-use chrono::NaiveDateTime;
-#[cfg(feature = "chrono")]
-use chrono::NaiveTime;
-#[cfg(feature = "chrono")]
-use chrono::Utc;
 #[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
 #[cfg(feature = "json")]
@@ -47,6 +37,14 @@ use qubit_datatype::InvalidValueReason;
 use qubit_datatype::StructuredConversionLimits;
 #[cfg(any(feature = "url", feature = "json"))]
 use qubit_datatype::converter::DataConversionErrorKind;
+#[cfg(feature = "time")]
+use time::Date;
+#[cfg(feature = "time")]
+use time::PrimitiveDateTime;
+#[cfg(feature = "time")]
+use time::Time;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
 #[cfg(feature = "url")]
 use url::Url;
 
@@ -495,25 +493,25 @@ fn test_data_converter_char_rejects_noncanonical_text() {
 }
 
 #[test]
-#[cfg(feature = "chrono")]
-fn test_data_converter_chrono_targets_reject_noncanonical_text() {
+#[cfg(feature = "time")]
+fn test_data_converter_time_targets_reject_noncanonical_text() {
     assert_invalid_syntax(
-        DataConverter::from("2026/07/12").to::<NaiveDate>(),
+        DataConverter::from("2026/07/12").to::<Date>(),
         DataType::Date,
         "YYYY-MM-DD",
     );
     assert_invalid_syntax(
-        DataConverter::from("10:11:12.1234567890").to::<NaiveTime>(),
+        DataConverter::from("10:11:12.1234567890").to::<Time>(),
         DataType::Time,
         "HH:MM:SS[.fraction]",
     );
     assert_invalid_syntax(
-        DataConverter::from("2026-07-12 10:11:12").to::<NaiveDateTime>(),
+        DataConverter::from("2026-07-12 10:11:12").to::<PrimitiveDateTime>(),
         DataType::DateTime,
         "YYYY-MM-DDTHH:MM:SS[.fraction]",
     );
     assert_invalid_syntax(
-        DataConverter::from("2026-07-12T10:11:12").to::<DateTime<Utc>>(),
+        DataConverter::from("2026-07-12T10:11:12").to::<UtcDateTime>(),
         DataType::Instant,
         "RFC 3339 timestamp with offset and at most nine fractional digits",
     );

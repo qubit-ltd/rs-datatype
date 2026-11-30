@@ -9,12 +9,12 @@
 
 mod conversion_budget_tests;
 mod inflated_size_hint_iterator_tests;
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 mod matrix_outcome_tests;
 mod port_tests;
 
 pub(super) use inflated_size_hint_iterator_tests::InflatedSizeHintIterator;
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 pub(super) use matrix_outcome_tests::MatrixOutcome;
 pub(super) use port_tests::Port;
 pub(super) use port_tests::Text;

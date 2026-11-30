@@ -122,13 +122,13 @@ pub enum DataType {
     Float64,
     /// String type
     String,
-    /// Date type (NaiveDate)
+    /// Date type (time::Date)
     Date,
-    /// Time type (NaiveTime)
+    /// Time type (time::Time)
     Time,
-    /// DateTime type (NaiveDateTime)
+    /// Local date-time type (time::PrimitiveDateTime)
     DateTime,
-    /// UTC time point (equivalent to Java Instant) (`DateTime<Utc>`)
+    /// UTC time point (equivalent to Java Instant) (`time::UtcDateTime`)
     Instant,
     /// Big integer type (BigInt)
     BigInteger,

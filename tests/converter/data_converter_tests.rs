@@ -7,19 +7,19 @@
 // =============================================================================
 //! Public DataConverter contract and result-category matrix tests.
 
-#[cfg(feature = "chrono")]
-use chrono::NaiveDate;
 use qubit_datatype::DataConversionError;
 use qubit_datatype::DataConverter;
 use qubit_datatype::DataType;
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 use qubit_datatype::InvalidValueReason;
+#[cfg(feature = "time")]
+use time::Date;
 
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 use super::internal::MatrixOutcome;
 
 /// Assert the exact result category for an i32 conversion matrix row.
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn assert_i32_matrix_outcome(converter: DataConverter<'_>, expected: MatrixOutcome) {
     let actual = converter.to::<i32>();
     match expected {
@@ -51,9 +51,9 @@ fn assert_i32_matrix_outcome(converter: DataConverter<'_>, expected: MatrixOutco
 
 /// Test supported, unsupported, invalid, and missing result categories.
 #[test]
-#[cfg(feature = "chrono")]
+#[cfg(feature = "time")]
 fn test_data_converter_source_target_matrix_classifies_results() {
-    let date = NaiveDate::from_ymd_opt(2026, 7, 12).expect("test date should be valid");
+    let date = Date::from_calendar_date(2026, time::Month::July, 12).expect("test date should be valid");
     let cases = [
         (DataConverter::from("42"), MatrixOutcome::Supported(42)),
         (DataConverter::from(date), MatrixOutcome::Unsupported),

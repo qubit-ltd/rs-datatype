@@ -9,7 +9,7 @@
 //!
 //! The default feature set is empty and exposes the lightweight [`DataType`]
 //! vocabulary plus [`DataTypeOf`]. The lightweight `duration` feature adds
-//! Duration units, text codecs, and Serde field adapters. Optional `chrono`,
+//! Duration units, text codecs, and Serde field adapters. Optional `time`,
 //! `big-integer`, `big-decimal`, `url`, and `json` features add mappings for
 //! external types; `big-number` enables both big-number families. The
 //! `converter` feature includes `duration` and enables core scalar, string, and
@@ -23,7 +23,7 @@
 //! to numeric, boolean, and Duration values; and Duration to integers and
 //! String. Boolean and character sources also have numeric paths. A path's
 //! implementation does not guarantee that every value is accepted: the
-//! selected policy and target range still apply. `chrono`, `big-integer`,
+//! selected policy and target range still apply. `time`, `big-integer`,
 //! `big-decimal`, `url`, and `json` add their documented paths when combined
 //! with `converter`; JSON also enables StringMap parsing and formatting.
 //! Discover paths compiled into the current build with
