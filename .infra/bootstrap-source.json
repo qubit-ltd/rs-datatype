@@ -28,7 +28,7 @@
     },
     ".infra/bin/dependency-update.sh": {
       "executable": true,
-      "sha256": "0c58ad3b5e3dcd276da025519a80795b6dad0f423e696c3fcbb0a8a5a11e3ffc"
+      "sha256": "26493d6575f669d43c685296cd743b5626a9667881d5ac9214698680f8a0dd40"
     },
     ".infra/bin/infra-tool.sh": {
       "executable": true,
