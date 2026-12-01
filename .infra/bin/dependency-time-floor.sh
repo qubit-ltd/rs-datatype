@@ -16,7 +16,7 @@ import sys
 
 root = Path(sys.argv[1])
 mode = sys.argv[2]
-floor = "^0.3"
+floor = "^0.3.55"
 targets = (
     (root / "Cargo.toml", {"[dependencies]", "[dev-dependencies]"}, 2, "root"),
     (root / "fuzz/Cargo.toml", {"[dependencies]"}, 1, "fuzz"),
@@ -51,7 +51,7 @@ for manifest, sections, expected_count, label in targets:
         manifest.write_text("".join(output), encoding="utf-8", newline="")
 
 if mode == "--check":
-    print("time dependency floors match ^0.3")
+    print("time dependency floors match ^0.3.55")
 else:
-    print("time dependency floors enforced at ^0.3")
+    print("time dependency floors enforced at ^0.3.55")
 PY
