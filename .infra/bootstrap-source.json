@@ -1,7 +1,7 @@
 {
   "config_sources": {
     "rs-infra-ci": "sha256:2cc68b5ab050769382d7e9af468cb60b2261fb8e387d0ced9974c8d068964271",
-    "rs-infra-dependency": "sha256:3c8e0c8dc7bc02781b70223364612de408f41e1640df7bec63d8c52729cbcf00",
+    "rs-infra-dependency": "sha256:70818857d58f897a94a7c14047e865d163f984a39cf34bd40002e6c6be64cc7f",
     "rs-infra-style": "sha256:f5ebba934dfcd04bb4b7a3847f27b8a73dcab28afbfe7cb2a9c2e884ebc4564c",
     "rs-infra-tools": "sha256:b52fdcc1a8382533f3f5f56d0f458fca1e30baa853f6acb394d913ec32972166"
   },
@@ -60,7 +60,7 @@
     },
     ".infra/bootstrap.sh": {
       "executable": true,
-      "sha256": "ddfb2d8163468408d9aa5411cb17d9f390fb21c25cec9d7dfc52ada3c3bd9c39"
+      "sha256": "1c66e8358b5a6e195a8607c8d13961191b8cbabc796ea83c6b7daee115a50148"
     },
     ".infra/dependency/policy.toml": {
       "executable": false,
@@ -98,6 +98,10 @@
       "executable": false,
       "sha256": "4c469e5f4086ff4c27c845cae9316b214a7f4de0fd29bd5154b6c3d7126cf138"
     },
+    ".infra/dependency/policy/baselines/v2026.11.30.txt": {
+      "executable": false,
+      "sha256": "884dbc9316ca28e876c88b7990ab9a904433ebe926205d92d10d743efae8acdc"
+    },
     ".infra/dependency/policy/current.toml": {
       "executable": false,
       "sha256": "4483ad1b4a6c8df10c72cfff433fdc286f3819d27e6bc8bda84e3d5f4218ba99"
@@ -120,11 +124,11 @@
     },
     "update-infra.sh": {
       "executable": true,
-      "sha256": "e32ec3e600a5095ed7a95e5f6d0c30abf1d9f5b0647952fe43d2c60c1c92ad4a"
+      "sha256": "80267ac85c9f3e2a028a867a401820b4f83cc22f4d93c44ddd76a1fdc4ccb735"
     }
   },
-  "package_sha256": "6a9f778f3d265d290e6f525ced060eb83a58981e982ccdcf9c6e7d4de2041fac",
+  "package_sha256": "5ec0923f4172af35bd55e082fffc2c7f182f5cfc647903f7b482181452a75ee2",
   "schema": 1,
   "source_repository": "https://github.com/qubit-ltd/rs-infra-tools.git",
-  "source_revision": "4aab4623442656569e27b86678d7a082f296ae2f"
+  "source_revision": "62a62cf631bd7941813971ed317d4409517e3183"
 }
