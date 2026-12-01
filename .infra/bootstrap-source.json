@@ -100,7 +100,7 @@
     },
     ".infra/dependency/policy/current.toml": {
       "executable": false,
-      "sha256": "a490154a3387777ae661482c2b8c668836a6bb6e2d5945eb5f80c38e52df4eb3"
+      "sha256": "4483ad1b4a6c8df10c72cfff433fdc286f3819d27e6bc8bda84e3d5f4218ba99"
     },
     ".infra/lib/style_analyze.py": {
       "executable": true,
