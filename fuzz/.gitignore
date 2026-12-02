@@ -1,2 +1,5 @@
 /target/
 /artifacts/
+
+# Local corpus discoveries from the conversion budget fuzz target
+/corpus/conversion_budget/*
