@@ -15,8 +15,8 @@ use std::thread_local;
 
 use qubit_datatype::AdmittedConversion;
 use qubit_datatype::DataConversionTarget;
-use qubit_datatype::DataTypeOf;
 use qubit_datatype::DataType;
+use qubit_datatype::DataTypeOf;
 use qubit_datatype::converter::BlankStringPolicy;
 use qubit_datatype::converter::ConversionLimits;
 use qubit_datatype::converter::ConversionOperationLimits;
