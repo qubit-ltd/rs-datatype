@@ -7,6 +7,8 @@
 // =============================================================================
 //! Tests for domain-level bounded String construction.
 
+use std::fmt;
+
 use qubit_datatype::AdmittedConversion;
 use qubit_datatype::ConversionLimits;
 use qubit_datatype::ConversionOperationLimits;
@@ -20,6 +22,15 @@ use qubit_datatype::DataConverter;
 use qubit_datatype::DataType;
 use qubit_datatype::DataTypeOf;
 use qubit_datatype::InvalidValueReason;
+
+struct FailsAfterPrefix;
+
+impl fmt::Display for FailsAfterPrefix {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("partial")?;
+        Err(fmt::Error)
+    }
+}
 
 #[derive(Debug)]
 struct Rendered<const MODE: u8>(String);
@@ -48,6 +59,7 @@ impl<const MODE: u8> DataConversionTarget for Rendered<MODE> {
                 writer.write_char('x')?;
                 writer.write_char('💡')
             }
+            6 => writer.write_display(&FailsAfterPrefix),
             _ => writer.write_str("too large"),
         })?;
         Ok(Self(output))
@@ -176,4 +188,35 @@ fn test_write_char_rolls_back_partial_utf8_output() {
     assert_eq!(output.0, "x");
     assert_eq!(session.output_bytes_used(), 1);
     assert_eq!(session.output_bytes_remaining(), 3);
+}
+
+/// Verifies that a formatter error discards its partial output.
+#[test]
+fn test_write_display_rolls_back_partial_formatter_failure() {
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::builder()
+        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(16).build())
+        .build();
+    let mut session = ConversionSession::new(&policy, &limits);
+
+    let Rendered(first) = DataConverter::from(42_i32)
+        .to_in::<Rendered<0>>(&mut session)
+        .expect("the first render should commit");
+    assert_eq!(first, "value=42");
+    assert_eq!(session.output_bytes_used(), 8);
+
+    let error = DataConverter::from(42_i32)
+        .to_in::<Rendered<6>>(&mut session)
+        .expect_err("formatter failure should discard partial output");
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(error.reason(), Some(&InvalidValueReason::OutOfRange));
+    assert_eq!(error.from_type(), Some(DataType::Int32));
+    assert_eq!(error.to_type(), DataType::String);
+    assert_eq!(session.output_bytes_used(), 8);
+
+    let Rendered(next) = DataConverter::from(42_i32)
+        .to_in::<Rendered<0>>(&mut session)
+        .expect("the session should accept the remaining eight bytes");
+    assert_eq!(next, "value=42");
+    assert_eq!(session.output_bytes_used(), 16);
 }
