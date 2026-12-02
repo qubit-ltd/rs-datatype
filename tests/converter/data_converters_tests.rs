@@ -9,8 +9,13 @@
 //!
 //! Tests for reusable batch data conversion behavior.
 
+use std::cell::Cell;
 use std::error::Error;
+use std::thread_local;
 
+use qubit_datatype::AdmittedConversion;
+use qubit_datatype::DataConversionTarget;
+use qubit_datatype::DataTypeOf;
 use qubit_datatype::DataType;
 use qubit_datatype::converter::BlankStringPolicy;
 use qubit_datatype::converter::ConversionLimits;
@@ -168,6 +173,58 @@ fn test_data_converters_to_vec_in_enforces_session_item_budget() {
         .expect_err("the third item must exceed the shared budget");
     assert_eq!(error.source_index(), 2);
     assert_eq!(error.conversion_error().resource(), Some(ConversionResource::Items),);
+}
+
+/// Verifies fail-fast iteration, result cleanup, and retained session charges.
+#[test]
+fn test_data_converters_stops_and_drops_results_on_conversion_error() {
+    thread_local! {
+        static DROPPED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Debug)]
+    struct Tracked;
+
+    impl DataTypeOf for Tracked {
+        const DATA_TYPE: DataType = DataType::UInt16;
+    }
+
+    impl DataConversionTarget for Tracked {
+        fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+            input.convert::<u16>().map(|_| Self)
+        }
+    }
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            DROPPED.with(|count| count.set(count.get() + 1));
+        }
+    }
+
+    DROPPED.with(|count| count.set(0));
+    let pulled = Cell::new(0);
+    let inputs = ["1", "bad", "3"].into_iter().inspect(|_| pulled.set(pulled.get() + 1));
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::default();
+    let mut session = ConversionSession::new(&policy, &limits);
+
+    let error = DataConverters::from_iterator(inputs)
+        .to_vec_in::<Tracked>(&mut session)
+        .expect_err("the second item should fail");
+
+    assert_eq!(error.source_index(), 1);
+    assert_eq!(
+        error.conversion_error(),
+        &DataConversionError::invalid(
+            DataType::String,
+            DataType::UInt16,
+            InvalidValueReason::InvalidSyntax { expected: "integer" },
+        ),
+    );
+    assert_eq!(pulled.get(), 2);
+    assert_eq!(DROPPED.with(Cell::get), 1);
+    assert_eq!(session.items_used(), 2);
+    assert_eq!(session.input_bytes_used(), 4);
 }
 
 /// Test first-value conversion from a borrowed vector.
