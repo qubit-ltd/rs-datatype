@@ -410,11 +410,7 @@ fn test_context_json_decode_accepts_text_at_byte_limit() {
         .structured_limits(StructuredConversionLimits::builder().max_text_bytes(4).build())
         .build();
     for text in ["null", "\"µ\""] {
-        assert!(
-            DataConverter::from(text)
-                .to_with::<Value>(&policy, &limits)
-                .is_ok()
-        );
+        assert!(DataConverter::from(text).to_with::<Value>(&policy, &limits).is_ok());
         assert!(
             DataConverter::from(text)
                 .to_with::<JsonRoundTrip>(&policy, &limits)
@@ -446,11 +442,7 @@ fn test_context_json_decode_text_rejection_allows_later_conversion() {
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
     assert_eq!(session.output_bytes_used(), 0);
-    assert!(
-        DataConverter::from("0")
-            .to_in::<JsonRoundTrip>(&mut session)
-            .is_ok()
-    );
+    assert!(DataConverter::from("0").to_in::<JsonRoundTrip>(&mut session).is_ok());
     assert_eq!(session.items_used(), 2);
     assert_eq!(session.input_bytes_used(), 5);
     assert_eq!(session.output_bytes_used(), 1);
