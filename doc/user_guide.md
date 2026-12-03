@@ -515,6 +515,16 @@ describe this locked dependency and target shapes; they are not universal
 `serde_json` guarantees. A custom target using
 `AdmittedConversion::decode_json` follows the same text deserializer boundary.
 
+JSON text converted to `serde_json::Value` uses `structured.rs` to deserialize
+through `serde_json`; repeated object keys therefore follow that backend's
+materialization behavior, which keeps the last value for `{"a":"first","a":"last"}`.
+`StringMap` uses a separate `StringMapVisitor` that checks each key while
+reading the object and rejects duplicates. This check must happen before JSON
+materialization erases repeated-key information. `Value` accepts arrays and
+objects with non-string values, while `StringMap` accepts only objects with
+unique keys and string values. Shape and duplicate failures are
+`InvalidValue` errors with a `Deserialize` JSON diagnostic.
+
 ### Control policy builder order
 
 Group setters such as `string_policy` replace the whole policy group. Leaf

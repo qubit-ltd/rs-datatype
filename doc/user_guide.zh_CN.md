@@ -433,6 +433,12 @@ fn main() {
 `StructuredDepth`。这些文本深度数字只描述当前锁定依赖和目标形状，不代表 `serde_json` 的通用
 保证。自定义目标调用 `AdmittedConversion::decode_json` 时也遵循相同的文本反序列化边界。
 
+JSON 文本转换为 `serde_json::Value` 时，由 `structured.rs` 委托 `serde_json` 解码；因此重复键
+遵循该后端的物化行为，例如 `{"a":"first","a":"last"}` 会保留最后一个值。`StringMap` 使用独立的
+`StringMapVisitor`，读取对象时逐个检查键并拒绝重复项。此检查必须发生在 JSON 物化丢失重复键信息之前。
+`Value` 接受数组及含非字符串值的对象；`StringMap` 仅接受键唯一且值为字符串的对象。形状错误和重复键
+错误均为 `InvalidValue`，并带有 `Deserialize` JSON 诊断。
+
 `max_text_bytes` 限制受支持文本转换路径中的规范化来源文本，不是已物化 JSON 值的单字符串
 限额。可复用的 `value()` 模板也携带相同最大值的字符串字节限额，直接应用该模板的使用者会
 执行此检查。内置转换会话从模板中选取结构限额，并叠加累计节点和 payload 预算；不会应用模板

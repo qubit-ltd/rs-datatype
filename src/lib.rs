@@ -26,6 +26,13 @@
 //! selected policy and target range still apply. `time`, `big-integer`,
 //! `big-decimal`, `url`, and `json` add their documented paths when combined
 //! with `converter`; JSON also enables StringMap parsing and formatting.
+//! JSON text decoded as `serde_json::Value` follows `serde_json` materialization
+//! semantics, including keeping the last value for duplicate object keys.
+//! `StringMap` uses a duplicate-aware visitor and accepts only objects with
+//! unique keys and string values; duplicate keys can only be rejected before
+//! materialization discards their repeated occurrence. Arrays and objects with
+//! non-string values are valid `Value` targets but invalid `StringMap` targets,
+//! reported as `InvalidValue` with a `Deserialize` JSON diagnostic.
 //! Discover paths compiled into the current build with
 //! [`ConversionCapabilities::supports`](https://docs.rs/qubit-datatype/latest/qubit_datatype/struct.ConversionCapabilities.html#method.supports)
 //! and

@@ -151,6 +151,64 @@ fn assert_json_structure_case(
     }
 }
 
+/// Contrasts JSON Value and StringMap JSON decoding contracts.
+#[cfg(feature = "json")]
+#[test]
+fn test_json_and_string_map_have_distinct_decode_contracts() {
+    use qubit_datatype::JsonConversionErrorCategory;
+
+    let duplicate = r#"{"a":"first","a":"last"}"#;
+
+    let value = DataConverter::from(duplicate)
+        .to::<serde_json::Value>()
+        .expect("JSON Value follows serde_json duplicate-key behavior");
+    assert_eq!(value["a"], "last");
+    let error = DataConverter::from(duplicate)
+        .to::<HashMap<String, String>>()
+        .expect_err("StringMap rejects duplicate object keys");
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(
+        error.json_diagnostic().expect("decode diagnosis").category(),
+        JsonConversionErrorCategory::Deserialize
+    );
+
+    for input in ["[\"value\"]", r#"{"a":1}"#] {
+        assert!(DataConverter::from(input).to::<serde_json::Value>().is_ok());
+        let error = DataConverter::from(input)
+            .to::<HashMap<String, String>>()
+            .expect_err("StringMap accepts only objects with string values");
+        assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+        assert_eq!(
+            error.json_diagnostic().expect("decode diagnosis").category(),
+            JsonConversionErrorCategory::Deserialize
+        );
+        assert!(DataConverter::from(input.to_owned())
+            .into_target::<serde_json::Value>()
+            .is_ok());
+        let owned_error = DataConverter::from(input.to_owned())
+            .into_target::<HashMap<String, String>>()
+            .expect_err("consuming StringMap accepts only string-valued objects");
+        assert_eq!(owned_error.kind(), DataConversionErrorKind::InvalidValue);
+        assert_eq!(
+            owned_error.json_diagnostic().expect("decode diagnosis").category(),
+            JsonConversionErrorCategory::Deserialize
+        );
+    }
+
+    let owned_value = DataConverter::from(duplicate.to_owned())
+        .into_target::<serde_json::Value>()
+        .expect("consuming JSON Value follows serde_json duplicate-key behavior");
+    assert_eq!(owned_value["a"], "last");
+    let owned_error = DataConverter::from(duplicate.to_owned())
+        .into_target::<HashMap<String, String>>()
+        .expect_err("consuming StringMap rejects duplicate keys");
+    assert_eq!(owned_error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(
+        owned_error.json_diagnostic().expect("decode diagnosis").category(),
+        JsonConversionErrorCategory::Deserialize
+    );
+}
+
 /// Tests that structured text conversions enforce the configured byte limit.
 #[cfg(feature = "json")]
 #[test]

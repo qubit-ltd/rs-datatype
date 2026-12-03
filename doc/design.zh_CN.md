@@ -50,6 +50,12 @@ JSON 编码器，保持规范键顺序和原有预算行为。
 `StructuredDepth`。这些文本深度数字只是在锁定依赖和目标形状上的观测，不是 `serde_json` 的
 通用保证。自定义目标调用 `AdmittedConversion::decode_json()` 时遵循相同的文本反序列化边界。
 
+`structured.rs` 中内置的 `serde_json::Value` 路径将文本物化委托给 `serde_json`，因此重复对象键
+遵循后端物化行为，并保留最后一个值。`StringMap` 则使用 `StringMapVisitor` 在读取时逐个检查键并拒绝
+重复项；只有在物化丢失重复键信息之前才能完成此检查。`Value` 接受数组及含非字符串值的对象；
+`StringMap` 要求对象的键唯一且值为字符串。这些形状和重复键错误仍分类为 `InvalidValue`，并带有
+`Deserialize` JSON 诊断。
+
 JSON 解码失败时，`DataConversionError::json_diagnostic()` 只保留本 crate 定义的错误类别及可选行列，
 不包含输入值、对象键或后端错误文本。位置对应交给解码器的文本（可能已规范化）；语法错误的列按
 Unicode 字符计数，目标反序列化错误的列按 UTF-8 字节计数。缺失的位置保持为 `None`。预算错误仍
