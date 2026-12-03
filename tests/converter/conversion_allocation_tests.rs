@@ -35,10 +35,10 @@ use qubit_datatype::InvalidValueReason;
 use qubit_datatype::NumericConversionLimits;
 use qubit_datatype::converter::CollectionConversionLimits;
 use qubit_datatype::converter::CollectionConversionPolicy;
-#[cfg(feature = "url")]
-use url::Url;
 #[cfg(feature = "time")]
 use time::UtcDateTime;
+#[cfg(feature = "url")]
+use url::Url;
 
 /// Delegates allocation to the system while measuring only the current test
 /// thread.
@@ -240,14 +240,8 @@ fn test_instant_parse_does_not_allocate() {
     let cases = [
         ("2026-12-03T10:15:30Z", "2026-12-03T10:15:30Z"),
         ("2026-12-03t10:15:30z", "2026-12-03T10:15:30Z"),
-        (
-            "2026-12-03 10:15:30.123456789-00:30",
-            "2026-12-03T10:45:30.123456789Z",
-        ),
-        (
-            "2026-12-03T10:15:30.123456789+00:30",
-            "2026-12-03T09:45:30.123456789Z",
-        ),
+        ("2026-12-03 10:15:30.123456789-00:30", "2026-12-03T10:45:30.123456789Z"),
+        ("2026-12-03T10:15:30.123456789+00:30", "2026-12-03T09:45:30.123456789Z"),
     ];
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::default();

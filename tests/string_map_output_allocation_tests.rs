@@ -110,12 +110,7 @@ impl Drop for AllocationTracking {
     }
 }
 
-fn assert_first_map_entry_rejection_is_small(
-    size: usize,
-    empty_key: bool,
-    target: u8,
-    owned: bool,
-) {
+fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, target: u8, owned: bool) {
     let source = (0..size)
         .map(|index| {
             let key = if empty_key && index == 0 {
@@ -129,11 +124,7 @@ fn assert_first_map_entry_rejection_is_small(
     let owned_source = source.clone();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_map_entries(u64::MAX)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_map_entries(u64::MAX).build())
         .operation_limits(
             qubit_datatype::ConversionOperationLimits::builder()
                 .max_structured_nodes(1)
@@ -183,10 +174,7 @@ fn assert_first_map_entry_rejection_is_small(
     assert_eq!(error.requested(), Some(if empty_key { 1 } else { 9 }));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    assert_eq!(
-        large_allocations, 0,
-        "unexpected allocation of at least 4 KiB"
-    );
+    assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
 }
 
 #[test]
@@ -207,11 +195,7 @@ fn assert_large_map_is_rejected_without_large_allocation(limit: u64) {
         .collect::<HashMap<_, _>>();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_map_entries(limit)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_map_entries(limit).build())
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let tracking = AllocationTracking::start();
