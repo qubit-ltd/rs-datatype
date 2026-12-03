@@ -312,6 +312,48 @@ NaN 没有顺序；正零和负零相等。即使使用 `Exact` 排序，也应�
 `ConversionLimits` 和 `ConversionSession` 管理的是转换，不会为这种独立比较计量预算。若数值来自
 不可信输入，应在输入边界限制其表示规模。
 
+### 处理接近上限的 Duration 文本输出
+
+`Duration` 转成 `String` 时，会按配置的输出单位舍入。选择
+`DurationRoundingPolicy::HalfUp` 后，舍入结果仍须表示不超过 `Duration::MAX` 的值；否则
+转换器返回 `OutOfRange`。这项检查不同于 Duration 转整数：后者检查的是目标整数类型能否
+表示舍入后的计数。它也不同于 Serde 的 `duration_millis_with_unit` 适配器：适配器在序列化
+时会将毫秒计数饱和到上限，而运行时转换会报告范围错误。
+
+```rust
+use std::time::Duration;
+
+use qubit_datatype::{
+    ConversionLimits, ConversionPolicy, DataConverter, DurationConversionPolicy,
+    DurationRoundingPolicy, DurationUnit,
+};
+
+fn main() {
+    let limits = ConversionLimits::default();
+    assert!(DataConverter::from(Duration::MAX)
+        .to_with::<String>(&ConversionPolicy::lossy(), &limits)
+        .is_err());
+
+    let near_max = Duration::new(u64::MAX, 999_000_000);
+    let nanos = ConversionPolicy::builder()
+        .duration_policy(
+            DurationConversionPolicy::builder()
+                .output_unit(DurationUnit::Nanoseconds)
+                .rounding_policy(DurationRoundingPolicy::HalfUp)
+                .build(),
+        )
+        .build();
+    let text = DataConverter::from(near_max).to_with::<String>(&nanos, &limits).unwrap();
+    assert_eq!(
+        DataConverter::from(text.as_str()).to_with::<Duration>(&nanos, &limits),
+        Ok(near_max),
+    );
+}
+```
+
+第一项转换使用 `ConversionPolicy::lossy()` 的毫秒输出。`Duration::MAX` 舍入后会超过
+Duration 可表示范围，因此返回错误。第二项选择纳秒；这个接近上限的值可以用同一单位输出后再解析回来。
+
 ### 单独解析 Duration 文本
 
 不需要运行时转换时，可启用 `duration` 后使用轻量文本 API。默认选项拒绝没有单位后缀的

@@ -27,6 +27,15 @@ pub use duration_conversion_policy_builder::DurationConversionPolicyBuilder;
 /// policies so a protocol can assign different units to each direction.
 /// Explicit unit suffixes in input strings always override the suffixless
 /// string policy. [`Self::append_unit_suffix`] affects only string output.
+/// Duration-to-String conversion rounds in the selected output unit when
+/// [`DurationRoundingPolicy::HalfUp`] is selected. If that rounded unit count
+/// would represent a value greater than [`std::time::Duration::MAX`], the
+/// conversion returns `OutOfRange`. Duration-to-integer conversion instead
+/// checks whether the rounded count fits the requested integer type.
+///
+/// This conversion behavior is separate from the Serde
+/// `duration_millis_with_unit` adapter, whose serialization saturates at its
+/// documented maximum millisecond value.
 ///
 /// # Examples
 ///
@@ -38,6 +47,7 @@ pub use duration_conversion_policy_builder::DurationConversionPolicyBuilder;
 ///     ConversionPolicy,
 ///     DataConverter,
 ///     DurationConversionPolicy,
+///     DurationRoundingPolicy,
 ///     DurationUnit,
 ///     SuffixlessDurationPolicy,
 /// };
@@ -61,6 +71,29 @@ pub use duration_conversion_policy_builder::DurationConversionPolicyBuilder;
 ///     Ok("2000ms".to_owned()),
 /// );
 /// assert!(DataConverter::from("2").to_with::<Duration>(&policy, &limits).is_err());
+///
+/// // The lossy profile outputs milliseconds, but rounding Duration::MAX
+/// // would produce a millisecond count that cannot be represented as a Duration.
+/// assert!(DataConverter::from(Duration::MAX)
+///     .to_with::<String>(&ConversionPolicy::lossy(), &limits)
+///     .is_err());
+///
+/// // A value near the upper bound still round-trips when expressed exactly
+/// // in nanoseconds, its selected output unit.
+/// let near_max = Duration::new(u64::MAX, 999_000_000);
+/// let nanos = ConversionPolicy::builder()
+///     .duration_policy(
+///         DurationConversionPolicy::builder()
+///             .output_unit(DurationUnit::Nanoseconds)
+///             .rounding_policy(DurationRoundingPolicy::HalfUp)
+///             .build(),
+///     )
+///     .build();
+/// let text = DataConverter::from(near_max).to_with::<String>(&nanos, &limits).unwrap();
+/// assert_eq!(
+///     DataConverter::from(text.as_str()).to_with::<Duration>(&nanos, &limits),
+///     Ok(near_max),
+/// );
 /// ```
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

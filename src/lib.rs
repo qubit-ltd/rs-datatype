@@ -54,7 +54,12 @@
 //! decimal/float truncation toward zero, IEEE nearest-even float rounding, and
 //! Duration half-up rounding. Duration-to-integer and Duration-to-String
 //! require exact divisibility unless `DurationRoundingPolicy::HalfUp` is
-//! selected explicitly.
+//! selected explicitly. Duration-to-String rounds in its selected output
+//! unit; if the rounded count would represent a value greater than
+//! `Duration::MAX`, it returns `OutOfRange`. Duration-to-integer conversion
+//! separately checks the requested integer type's representable range. This
+//! differs from the Serde `duration_millis_with_unit` adapter, which saturates
+//! its serialized millisecond count.
 //!
 //! A reusable conversion session reports stable resource facts through
 //! `DataConversionError` accessors without exposing its accounting backend.

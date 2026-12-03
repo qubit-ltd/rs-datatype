@@ -378,6 +378,51 @@ large-number pairs have direct comparison paths. `ConversionLimits` and
 comparison. If numbers come from untrusted input, bound their representation
 size at the input boundary.
 
+### Handle Duration text output near the upper range
+
+`Duration` to `String` output is rounded in the configured output unit. With
+`DurationRoundingPolicy::HalfUp`, the rounded count must still describe a value
+no greater than `Duration::MAX`; otherwise the converter returns
+`OutOfRange`. This check differs from Duration-to-integer conversion, which
+uses the requested integer type's representable range. It also differs from
+the Serde `duration_millis_with_unit` adapter: that adapter saturates its
+serialized millisecond count, while runtime conversion reports the range error.
+
+```rust
+use std::time::Duration;
+
+use qubit_datatype::{
+    ConversionLimits, ConversionPolicy, DataConverter, DurationConversionPolicy,
+    DurationRoundingPolicy, DurationUnit,
+};
+
+fn main() {
+    let limits = ConversionLimits::default();
+    assert!(DataConverter::from(Duration::MAX)
+        .to_with::<String>(&ConversionPolicy::lossy(), &limits)
+        .is_err());
+
+    let near_max = Duration::new(u64::MAX, 999_000_000);
+    let nanos = ConversionPolicy::builder()
+        .duration_policy(
+            DurationConversionPolicy::builder()
+                .output_unit(DurationUnit::Nanoseconds)
+                .rounding_policy(DurationRoundingPolicy::HalfUp)
+                .build(),
+        )
+        .build();
+    let text = DataConverter::from(near_max).to_with::<String>(&nanos, &limits).unwrap();
+    assert_eq!(
+        DataConverter::from(text.as_str()).to_with::<Duration>(&nanos, &limits),
+        Ok(near_max),
+    );
+}
+```
+
+The first conversion fails because the lossy profile selects milliseconds and
+the rounded `Duration::MAX` count would exceed the Duration range. The second
+uses nanoseconds, so the near-maximum value round-trips in that same unit.
+
 ### Parse standalone Duration text
 
 When runtime conversion is unnecessary, enable `duration` and call the

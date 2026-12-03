@@ -11,6 +11,12 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// Controls Duration conversion when the selected output unit has a remainder.
+/// For Duration-to-String conversion, the rounded unit count must still
+/// represent a value no greater than [`std::time::Duration::MAX`]; otherwise
+/// conversion returns `OutOfRange`. Duration-to-integer conversion separately
+/// checks the requested integer type's representable range. This differs from
+/// the Serde `duration_millis_with_unit` adapter, which saturates during
+/// serialization.
 ///
 /// This enum intentionally defines a closed policy set. Exhaustive matching is
 /// part of its API contract; adding a variant is a deliberate breaking change.
@@ -30,5 +36,8 @@ pub enum DurationRoundingPolicy {
     #[default]
     Reject,
     /// Round to the nearest output unit, with exact halves rounded upward.
+    ///
+    /// For Duration-to-String conversion, an unrepresentable rounded value
+    /// returns `OutOfRange` rather than being saturated.
     HalfUp,
 }
