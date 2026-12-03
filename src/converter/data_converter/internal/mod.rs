@@ -18,6 +18,10 @@ mod string_map_visitor;
 pub(super) use big_number_text::check_big_number_output;
 #[cfg(feature = "json")]
 pub(super) use canonical_string_map::CanonicalStringMap;
+pub(super) use canonical_string_map::CanonicalStringMapPrefix;
+pub(super) use canonical_string_map::canonical_string_map_prefix;
+#[cfg(feature = "json")]
 pub(super) use canonical_string_map::sorted_string_map_entries;
+pub(super) use canonical_string_map::sorted_string_map_entries_after;
 #[cfg(feature = "json")]
 pub(super) use string_map_visitor::StringMapVisitor;
