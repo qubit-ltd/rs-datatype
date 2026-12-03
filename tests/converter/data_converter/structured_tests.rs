@@ -378,6 +378,8 @@ fn test_string_map_budget_error_is_order_independent() {
         assert_eq!(error.resource(), Some(expected));
         assert_eq!(error.configured_limit(), Some(limit));
         assert_eq!(error.observed_lower_bound(), None);
+        assert_eq!(error.requested(), Some(5));
+        assert_eq!(error.remaining(), Some(3));
         assert_eq!(session.structured_nodes_used(), 0);
         assert_eq!(session.structured_payload_bytes_used(), 0);
         assert_eq!(session.items_used(), 1);
@@ -403,6 +405,8 @@ fn test_string_map_budget_error_is_order_independent() {
     assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
     assert_eq!(error.configured_limit(), Some(1));
     assert_eq!(error.observed_lower_bound(), None);
+    assert_eq!(error.requested(), Some(1));
+    assert_eq!(error.remaining(), Some(0));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
 
@@ -471,6 +475,8 @@ fn test_string_map_budget_error_is_order_independent() {
         );
         assert_eq!(error.configured_limit(), Some(4));
         assert_eq!(error.observed_lower_bound(), None);
+        assert_eq!(error.requested(), Some(5));
+        assert_eq!(error.remaining(), Some(3));
         assert_eq!(session.structured_nodes_used(), 0);
         assert_eq!(session.structured_payload_bytes_used(), 0);
         assert_eq!(session.items_used(), 1);
@@ -494,6 +500,8 @@ fn test_string_map_budget_error_is_order_independent() {
     );
     assert_eq!(error.configured_limit(), Some(4));
     assert_eq!(error.observed_lower_bound(), None);
+    assert_eq!(error.requested(), Some(5));
+    assert_eq!(error.remaining(), Some(3));
     assert_eq!(session.input_bytes_used(), text.len() as u64);
     assert_eq!(session.items_used(), 1);
     assert_eq!(session.structured_nodes_used(), 0);
