@@ -155,6 +155,11 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     /// The byte limit applies to the exact input slice, including whitespace.
     /// This check does not normalize the input or admit and charge it again;
     /// the top-level item and source bytes have already been charged.
+    /// Structural admission applies independently of the text deserializer's
+    /// own nesting limit. With the locked `serde_json` dependency and tested
+    /// nested-array target shape, text decoding succeeds at root-counted depth
+    /// 128 and returns a deserialization error at 129. This observed boundary
+    /// is dependency- and target-shape-specific, not a universal guarantee.
     ///
     /// # Type Parameters
     ///
