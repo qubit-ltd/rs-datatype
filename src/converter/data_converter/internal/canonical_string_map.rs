@@ -21,15 +21,15 @@ const CANONICAL_PREFIX_CAPACITY: usize = 8;
 
 /// A fixed-capacity lexicographic prefix of borrowed string-map entries.
 pub(in crate::converter::data_converter) struct CanonicalStringMapPrefix<'a> {
+    /// Borrowed entries retained in ascending key order.
     entries: [Option<(&'a String, &'a String)>; CANONICAL_PREFIX_CAPACITY],
+    /// Number of initialized entries in the prefix.
     len: usize,
 }
 
 impl<'a> CanonicalStringMapPrefix<'a> {
     /// Returns the ordered prefix entries.
-    pub(in crate::converter::data_converter) fn iter(
-        &self,
-    ) -> impl Iterator<Item = (&'a String, &'a String)> + '_ {
+    pub(in crate::converter::data_converter) fn iter(&self) -> impl Iterator<Item = (&'a String, &'a String)> + '_ {
         self.entries[..self.len].iter().flatten().copied()
     }
 
@@ -56,6 +56,14 @@ impl<'a> CanonicalStringMapPrefix<'a> {
 /// Builds the smallest fixed-capacity entries in lexicographic key order.
 ///
 /// This uses only stack storage regardless of input size.
+///
+/// # Parameters
+///
+/// * `entries` - Borrowed map entries to consider for the smallest prefix.
+///
+/// # Returns
+///
+/// The smallest entries in ascending key order, capped at the fixed capacity.
 #[must_use]
 pub(in crate::converter::data_converter) fn canonical_string_map_prefix<'a>(
     entries: impl IntoIterator<Item = (&'a String, &'a String)>,
@@ -65,8 +73,8 @@ pub(in crate::converter::data_converter) fn canonical_string_map_prefix<'a>(
         len: 0,
     };
     for (key, value) in entries {
-        let insertion = prefix.entries[..prefix.len]
-            .partition_point(|entry| entry.is_some_and(|(existing, _)| existing < key));
+        let insertion =
+            prefix.entries[..prefix.len].partition_point(|entry| entry.is_some_and(|(existing, _)| existing < key));
         if prefix.is_full() && insertion == prefix.len {
             continue;
         }
@@ -81,6 +89,15 @@ pub(in crate::converter::data_converter) fn canonical_string_map_prefix<'a>(
 }
 
 /// Sorts entries whose keys follow an already-processed canonical key.
+///
+/// # Parameters
+///
+/// * `entries` - Borrowed map entries to filter and sort.
+/// * `last_key` - Exclusive lower key bound already processed.
+///
+/// # Returns
+///
+/// Borrowed entries with keys greater than `last_key`, sorted ascending.
 #[must_use]
 pub(in crate::converter::data_converter) fn sorted_string_map_entries_after<'a>(
     entries: impl IntoIterator<Item = (&'a String, &'a String)>,

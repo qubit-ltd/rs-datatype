@@ -821,10 +821,8 @@ fn test_number_ref_mixed_big_decimal_large_coefficient_oracle_edges() {
         };
         let decimal = BigDecimal::new(decimal_coefficient, scale);
         let exact_rational = decimal_to_rational(&decimal);
-        let neighboring_decimal = BigDecimal::new(
-            decimal.as_bigint_and_scale().0.into_owned() + BigInt::from(1_u8),
-            scale,
-        );
+        let neighboring_decimal =
+            BigDecimal::new(decimal.as_bigint_and_scale().0.into_owned() + BigInt::from(1_u8), scale);
         let candidates = [
             (
                 NumberRef::from(&large_integer),
@@ -838,10 +836,7 @@ fn test_number_ref_mixed_big_decimal_large_coefficient_oracle_edges() {
                 NumberRef::from(u128::MAX),
                 BigRational::from_integer(BigInt::from(u128::MAX)),
             ),
-            (
-                NumberRef::from(f32::MAX),
-                finite_f64_to_rational(f64::from(f32::MAX)),
-            ),
+            (NumberRef::from(f32::MAX), finite_f64_to_rational(f64::from(f32::MAX))),
             (NumberRef::from(f64::MAX), finite_f64_to_rational(f64::MAX)),
         ];
         for (other, other_rational) in candidates {
@@ -871,22 +866,12 @@ fn test_number_ref_mixed_big_decimal_large_coefficient_oracle_edges() {
                 NumberRef::from(&one_integer),
                 BigRational::from_integer(one_integer.clone()),
             ),
-            (
-                NumberRef::from(1_i128),
-                BigRational::from_integer(BigInt::from(1_u8)),
-            ),
-            (
-                NumberRef::from(1_u128),
-                BigRational::from_integer(BigInt::from(1_u8)),
-            ),
+            (NumberRef::from(1_i128), BigRational::from_integer(BigInt::from(1_u8))),
+            (NumberRef::from(1_u128), BigRational::from_integer(BigInt::from(1_u8))),
             (NumberRef::from(1.0_f32), finite_f64_to_rational(1.0)),
             (NumberRef::from(1.0_f64), finite_f64_to_rational(1.0)),
         ] {
-            assert_exact(
-                NumberRef::from(&decimal),
-                other,
-                Some(expected.cmp(&other_rational)),
-            );
+            assert_exact(NumberRef::from(&decimal), other, Some(expected.cmp(&other_rational)));
         }
         assert_exact(
             NumberRef::from(&neighbor),

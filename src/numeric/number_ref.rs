@@ -659,11 +659,21 @@ impl<'a> NumberRef<'a> {
         Some(self.to_exact_decimal()?.cmp(&right.to_exact_decimal()?))
     }
 
-    #[cfg(feature = "big-decimal")]
-    /// Compares a BigDecimal directly with another exact numeric representation.
+    /// Compares a BigDecimal directly with another exact numeric
+    /// representation.
     ///
     /// The BigDecimal coefficient and any BigInteger operand remain borrowed;
     /// fixed-width integers and finite floats use bounded exact decimal values.
+    ///
+    /// # Parameters
+    ///
+    /// * `right` - Numeric operand to compare with this value.
+    ///
+    /// # Returns
+    ///
+    /// Their mathematical ordering, or `None` when either operand is
+    /// non-finite or the representations are unsupported by this path.
+    #[cfg(feature = "big-decimal")]
     fn compare_big_decimal_mixed(self, right: NumberRef<'_>) -> Option<Ordering> {
         let (decimal, other, reverse) = match (self.inner, right.inner) {
             #[cfg(feature = "big-integer")]
@@ -684,6 +694,14 @@ impl<'a> NumberRef<'a> {
     }
 
     /// Creates an exact decimal for fixed-width values and finite floats.
+    ///
+    /// # Parameters
+    ///
+    /// * `value` - Fixed-width numeric representation to convert.
+    ///
+    /// # Returns
+    ///
+    /// The exact decimal, or `None` for non-finite or unsupported values.
     #[cfg(feature = "big-decimal")]
     fn bounded_exact_decimal(value: NumberRepr<'_>) -> Option<BigDecimal> {
         match value {

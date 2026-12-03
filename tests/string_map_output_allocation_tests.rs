@@ -124,11 +124,7 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     let owned_source = source.clone();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_map_entries(u64::MAX)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_map_entries(u64::MAX).build())
         .operation_limits(
             qubit_datatype::ConversionOperationLimits::builder()
                 .max_structured_nodes(2)
@@ -183,10 +179,7 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     assert_eq!(error.requested(), Some(1));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    assert_eq!(
-        large_allocations, 0,
-        "unexpected structured replay allocation count"
-    );
+    assert_eq!(large_allocations, 0, "unexpected structured replay allocation count");
 }
 
 #[test]
@@ -227,10 +220,7 @@ fn test_string_map_budget_rejection_keeps_canonical_suffix_priority() {
             .to_in::<HashMap<String, String>>(&mut session)
             .expect_err("the ninth canonical entry exceeds the payload budget");
 
-        assert_eq!(
-            error.resource(),
-            Some(ConversionResource::StructuredPayloadBytes)
-        );
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
         assert_eq!(error.requested(), Some(6));
         assert_eq!(error.remaining(), Some(0));
         assert_eq!(session.structured_nodes_used(), 0);
@@ -270,10 +260,7 @@ fn assert_output_budget_rejection_is_bounded(size: usize, mode: u8) {
     assert_eq!(error.remaining(), Some(1));
     assert_eq!(error.requested(), Some(2));
     assert_eq!(session.output_bytes_used(), 0);
-    assert_eq!(
-        large_allocations, 0,
-        "unexpected allocation of at least 4 KiB"
-    );
+    assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
 }
 
 #[test]
@@ -308,11 +295,7 @@ fn assert_large_map_is_rejected_without_large_allocation(limit: u64) {
         .collect::<HashMap<_, _>>();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_map_entries(limit)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_map_entries(limit).build())
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let tracking = AllocationTracking::start();

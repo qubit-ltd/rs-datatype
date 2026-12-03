@@ -135,15 +135,19 @@ pub(super) fn parse_number(value: &str, to: DataType) -> Result<ParsedNumber, Da
 
 /// Reports whether a decimal mantissa contains a sign after its optional
 /// leading sign.
+///
+/// # Parameters
+///
+/// * `value` - Decimal text to inspect for an extra mantissa sign.
+///
+/// # Returns
+///
+/// `true` when the mantissa contains a sign after its optional leading sign.
 #[cfg(feature = "big-decimal")]
 fn has_misplaced_mantissa_sign(value: &str) -> bool {
-    let mantissa = value
-        .split_once(['e', 'E'])
-        .map_or(value, |(mantissa, _)| mantissa);
+    let mantissa = value.split_once(['e', 'E']).map_or(value, |(mantissa, _)| mantissa);
     let unsigned_mantissa = mantissa.strip_prefix(['+', '-']).unwrap_or(mantissa);
-    unsigned_mantissa
-        .bytes()
-        .any(|byte| matches!(byte, b'+' | b'-'))
+    unsigned_mantissa.bytes().any(|byte| matches!(byte, b'+' | b'-'))
 }
 
 /// Parses a case-insensitive non-finite numeric spelling.

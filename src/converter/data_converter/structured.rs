@@ -77,8 +77,8 @@ pub(super) fn account_string_map_structure(
 /// * `entries` - Entries checked first in the caller's iteration order.
 /// * `canonical_prefix` - Creates the smallest fixed-capacity canonical prefix
 ///   after a failure.
-/// * `canonical_suffix` - Sorts entries that follow the prefix after the
-///   entire prefix passes admission.
+/// * `canonical_suffix` - Sorts entries that follow the prefix after the entire
+///   prefix passes admission.
 /// * `session` - Conversion session whose budget is updated transactionally.
 ///
 /// # Errors
@@ -433,12 +433,7 @@ mod tests {
                 1,
                 ordered,
                 || canonical_string_map_prefix(entries.iter().map(|(key, value)| (key, value))),
-                |last_key| {
-                    sorted_string_map_entries_after(
-                        entries.iter().map(|(key, value)| (key, value)),
-                        last_key,
-                    )
-                },
+                |last_key| sorted_string_map_entries_after(entries.iter().map(|(key, value)| (key, value)), last_key),
                 &mut session,
             )
             .expect_err("the four-byte payload limit should reject the map");

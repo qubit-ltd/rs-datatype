@@ -20,8 +20,8 @@ use qubit_datatype::BlankStringPolicy;
 use qubit_datatype::ConversionLimits;
 use qubit_datatype::ConversionOperationLimits;
 use qubit_datatype::ConversionPolicy;
-use qubit_datatype::ConversionSession;
 use qubit_datatype::ConversionResource;
+use qubit_datatype::ConversionSession;
 use qubit_datatype::DataConverter;
 use qubit_datatype::DataType;
 use qubit_datatype::DurationConversionLimits;
@@ -637,8 +637,7 @@ fn test_data_converter_duration_max_text_rounding_is_representable() {
                     .build(),
             )
             .build();
-        let borrowed = DataConverter::from(Duration::MAX)
-            .to_with::<String>(&policy, ConversionLimits::default_ref());
+        let borrowed = DataConverter::from(Duration::MAX).to_with::<String>(&policy, ConversionLimits::default_ref());
         if representable {
             let text = borrowed.expect("nanosecond maximum should remain representable");
             let parsed = DataConverter::from(text.as_str())
@@ -684,17 +683,11 @@ fn test_data_converter_duration_max_text_rounding_is_representable() {
     let text = DataConverter::from(exact)
         .to_with::<String>(&exact_policy, ConversionLimits::default_ref())
         .expect("exact duration should format through a borrowed source");
-    assert_eq!(
-        DataConverter::from(text.as_str()).to::<Duration>(),
-        Ok(exact),
-    );
+    assert_eq!(DataConverter::from(text.as_str()).to::<Duration>(), Ok(exact),);
     let consumed_text = DataConverter::from(exact)
         .into_target_with::<String>(&exact_policy, ConversionLimits::default_ref())
         .expect("consumed output should format successfully");
-    assert_eq!(
-        DataConverter::from(consumed_text).into_target::<Duration>(),
-        Ok(exact),
-    );
+    assert_eq!(DataConverter::from(consumed_text).into_target::<Duration>(), Ok(exact),);
 
     let no_output = ConversionLimits::builder()
         .operation_limits(ConversionOperationLimits::builder().max_output_bytes(0).build())
@@ -702,10 +695,7 @@ fn test_data_converter_duration_max_text_rounding_is_representable() {
     let overflow_before_budget = DataConverter::from(Duration::MAX)
         .to_with::<String>(&lossy, &no_output)
         .expect_err("range error should precede output-budget writes");
-    assert_eq!(
-        overflow_before_budget.reason(),
-        Some(&InvalidValueReason::OutOfRange),
-    );
+    assert_eq!(overflow_before_budget.reason(), Some(&InvalidValueReason::OutOfRange),);
     let mut session = ConversionSession::new(&lossy, &no_output);
     let _ = DataConverter::from(Duration::MAX)
         .to_in::<String>(&mut session)

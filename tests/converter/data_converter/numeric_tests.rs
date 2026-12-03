@@ -99,16 +99,14 @@ fn test_decimal_text_sign_and_underscore_syntax_across_policies() {
             ("12_", "12"),
             ("1_2.5", "12.5"),
         ] {
-            let expected =
-                BigDecimal::from_str(expected).expect("expected decimal literal should parse");
+            let expected = BigDecimal::from_str(expected).expect("expected decimal literal should parse");
             assert_eq!(
                 DataConverter::from(text).to_with::<BigDecimal>(policy, &limits),
                 Ok(expected.clone()),
                 "borrowed {text}",
             );
             assert_eq!(
-                DataConverter::from(text.to_owned())
-                    .into_target_with::<BigDecimal>(policy, &limits),
+                DataConverter::from(text.to_owned()).into_target_with::<BigDecimal>(policy, &limits),
                 Ok(expected),
                 "owned {text}",
             );
