@@ -16,20 +16,22 @@ and a 16,384-byte maximum input.
 | `conversion_budget` | `exact-eight-byte-text-budget.bin` | First byte sets an eight-byte limit matching the unchanged UTF-8 text output. |
 | `conversion_budget` | `one-byte-budget-rejects-long-text.bin` | First byte sets a one-byte limit for longer text output. |
 
-For deterministic seed replay without loading any existing corpus, create an
-empty temporary corpus for one target, copy only the selected seed files from the
-table above, then run the target with one fixed seed:
+To replay the RFC 3339 regression seed directly, copy that one file to an
+external temporary directory and pass the file itself as the input corpus:
 
 ```sh
-tmp=$(mktemp -d)
-mkdir -p "$tmp/TARGET"
-cp fuzz/corpus/TARGET/<selected-seed> "$tmp/TARGET/"
-CARGO_TARGET_DIR=/data/cargo/target/paseo/e97f153f-c0c3-4ad2-b01b-76fbeec34e89/worker-b-4f5fad486c25d950ad4af43e4 \
-  cargo +nightly fuzz run --fuzz-dir fuzz TARGET "$tmp/TARGET" -- \
-  -runs=1 -seed=1 -max_len=16384
+project_root=$(pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rs-datatype-fuzz-replay.XXXXXX")
+mkdir -p "$tmp/artifacts"
+cp "$project_root/fuzz/corpus/conversion_text/valid-instant-rfc3339.txt" \
+  "$tmp/valid-instant-rfc3339.txt"
+cargo +nightly-2026-06-05 fuzz run --fuzz-dir "$project_root/fuzz" \
+  conversion_text "$tmp/valid-instant-rfc3339.txt" -- \
+  -runs=1 -max_len=16384 -artifact_prefix="$tmp/artifacts/"
 ```
 
-Repeat for every seed (or copy all selected seeds for a target to replay them
-together). The `+nightly` override is required for sanitizer instrumentation.
-The normal CI smoke runner uses the standard `fuzz/corpus/<target>` locations;
-the temporary corpus procedure is for reproducible, seed-only replay.
+Run the command from the project root after the `fuzz-lock-preflight` check
+passes. The `project_root` path anchors the command's project inputs to the
+current checkout. It inherits the caller's `CARGO_TARGET_DIR`; the copied input
+and any reproducer artifacts stay outside the project. The normal CI smoke
+runner continues to use the standard `fuzz/corpus/<target>` locations.
