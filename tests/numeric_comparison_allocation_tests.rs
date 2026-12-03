@@ -290,10 +290,131 @@ fn test_big_decimal_zero_and_opposite_sign_comparisons_do_not_allocate() {
     }
 }
 
+#[cfg(all(feature = "big-decimal", feature = "big-integer"))]
+#[test]
+fn test_big_decimal_mixed_same_sign_comparisons_avoid_large_coefficient_copies() {
+    let coefficient = (BigInt::from(1_u8) << 1_048_576_usize) + BigInt::from(123_u8);
+    let positive_decimal = BigDecimal::new(coefficient.clone(), 0);
+    let negative_decimal = BigDecimal::new(-&coefficient, 0);
+    let positive_big_integer = coefficient.clone();
+    let negative_big_integer = -&coefficient;
+
+    for (case_index, (decimal, other, expected)) in [
+        (
+            NumberRef::from(&positive_decimal),
+            NumberRef::from(&positive_big_integer),
+            Ordering::Equal,
+        ),
+        (
+            NumberRef::from(&positive_big_integer),
+            NumberRef::from(&positive_decimal),
+            Ordering::Equal,
+        ),
+        (
+            NumberRef::from(&negative_decimal),
+            NumberRef::from(&negative_big_integer),
+            Ordering::Equal,
+        ),
+        (
+            NumberRef::from(&negative_big_integer),
+            NumberRef::from(&negative_decimal),
+            Ordering::Equal,
+        ),
+        (
+            NumberRef::from(&positive_decimal),
+            NumberRef::from(i128::MAX),
+            Ordering::Greater,
+        ),
+        (
+            NumberRef::from(i128::MAX),
+            NumberRef::from(&positive_decimal),
+            Ordering::Less,
+        ),
+        (
+            NumberRef::from(&negative_decimal),
+            NumberRef::from(i128::MIN),
+            Ordering::Less,
+        ),
+        (
+            NumberRef::from(i128::MIN),
+            NumberRef::from(&negative_decimal),
+            Ordering::Greater,
+        ),
+        (
+            NumberRef::from(&positive_decimal),
+            NumberRef::from(u128::MAX),
+            Ordering::Greater,
+        ),
+        (
+            NumberRef::from(u128::MAX),
+            NumberRef::from(&positive_decimal),
+            Ordering::Less,
+        ),
+        (
+            NumberRef::from(&positive_decimal),
+            NumberRef::from(f64::MAX),
+            Ordering::Greater,
+        ),
+        (
+            NumberRef::from(f64::MAX),
+            NumberRef::from(&positive_decimal),
+            Ordering::Less,
+        ),
+        (
+            NumberRef::from(&positive_decimal),
+            NumberRef::from(f32::MAX),
+            Ordering::Greater,
+        ),
+        (
+            NumberRef::from(f32::MAX),
+            NumberRef::from(&positive_decimal),
+            Ordering::Less,
+        ),
+        (
+            NumberRef::from(&negative_decimal),
+            NumberRef::from(f32::MIN),
+            Ordering::Less,
+        ),
+        (
+            NumberRef::from(f32::MIN),
+            NumberRef::from(&negative_decimal),
+            Ordering::Greater,
+        ),
+        (
+            NumberRef::from(&negative_decimal),
+            NumberRef::from(f64::MIN),
+            Ordering::Less,
+        ),
+        (
+            NumberRef::from(f64::MIN),
+            NumberRef::from(&negative_decimal),
+            Ordering::Greater,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (actual, allocations, large_allocations) = count_allocation_details(|| {
+            std::hint::black_box(decimal).compare(std::hint::black_box(other), NumericComparisonPolicy::Exact)
+        });
+        assert_eq!(actual, Some(expected));
+        eprintln!("case {case_index}: {allocations} allocation(s), {large_allocations} large allocation(s)");
+        assert_eq!(large_allocations, 0, "case {case_index} allocated large buffers");
+    }
+}
+
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 fn count_allocations<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     let tracking = AllocationTracking::start();
     let result = operation();
     let (allocations, _) = tracking.finish();
     (result, allocations)
+}
+
+#[cfg(all(feature = "big-decimal", feature = "big-integer"))]
+fn count_allocation_details<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
+    let tracking = AllocationTracking::start();
+    let result = operation();
+    let (allocations, large_allocations) = tracking.finish();
+    (result, allocations, large_allocations)
 }
