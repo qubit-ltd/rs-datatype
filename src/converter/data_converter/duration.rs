@@ -267,13 +267,22 @@ impl BuiltinDataConversionTarget for Duration {
 /// # Errors
 ///
 /// Returns an invalid-value [`DataConversionError`] when exact conversion
-/// would lose precision.
+/// would lose precision or rounding produces a unit count whose represented
+/// duration exceeds `Duration::MAX`.
 #[inline]
 pub(super) fn duration_text_parts(
     value: Duration,
     options: &ConversionPolicy,
 ) -> Result<(u128, Option<&'static str>), DataConversionError> {
     let units = duration_to_u128(value, options, DataType::String)?;
+    let maximum_units = Duration::MAX.as_nanos() / options.duration().output_unit().nanos_per_unit();
+    if units > maximum_units {
+        return Err(DataConversionError::invalid(
+            DataType::Duration,
+            DataType::String,
+            InvalidValueReason::OutOfRange,
+        ));
+    }
     let suffix = options
         .duration()
         .append_unit_suffix()
