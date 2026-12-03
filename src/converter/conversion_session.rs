@@ -446,8 +446,10 @@ impl<'a> ConversionSession<'a> {
             .map_err(|error| map_json_decode_error(from, to, error))
     }
 
-    /// Accounts an already materialized JSON value through rs-budget's
-    /// canonical iterative traversal.
+    /// Accounts an already materialized JSON value using qubit-json's
+    /// `JsonTreeReader`, which follows each object's representation order.
+    /// rs-budget records the measurements in a transaction and commits them
+    /// only after the complete tree passes.
     ///
     /// Structured measurements are staged transactionally. If traversal
     /// fails, the failed value's staged node and payload charges are discarded;

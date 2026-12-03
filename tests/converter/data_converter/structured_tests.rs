@@ -498,6 +498,46 @@ fn test_string_map_budget_error_is_order_independent() {
     assert_eq!(session.structured_nodes_used(), 0);
 }
 
+/// JSON object budget diagnostics follow preserve-order insertion order.
+#[cfg(feature = "json")]
+#[test]
+fn test_json_tree_string_map_budget_follows_object_insertion_order_and_rolls_back() {
+    let policy = ConversionPolicy::default();
+    for reverse in [false, true] {
+        let mut object = serde_json::Map::new();
+        let entries = if reverse { ["bbb", "a"] } else { ["a", "bbb"] };
+        for key in entries {
+            object.insert(key.to_owned(), serde_json::Value::String(String::new()));
+        }
+        let json = serde_json::Value::Object(object);
+
+        let node_limits = ConversionLimits::builder()
+            .operation_limits(ConversionOperationLimits::builder().max_structured_nodes(1).build())
+            .build();
+        let mut session = ConversionSession::new(&policy, &node_limits);
+        let error = DataConverter::from(&json)
+            .to_in::<serde_json::Value>(&mut session)
+            .expect_err("node limit rejects first child");
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
+        assert_eq!(error.requested(), Some(1));
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
+
+        let payload_limits = ConversionLimits::builder()
+            .operation_limits(ConversionOperationLimits::builder().max_structured_payload_bytes(1).build())
+            .build();
+        let mut session = ConversionSession::new(&policy, &payload_limits);
+        let error = DataConverter::from(&json)
+            .to_in::<serde_json::Value>(&mut session)
+            .expect_err("three-byte key exceeds payload limit");
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
+        assert_eq!(error.requested(), Some(3));
+        assert_eq!(error.remaining(), Some(if reverse { 1 } else { 0 }));
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
+    }
+}
+
 /// Verifies a known over-limit map keeps cumulative usage and source context.
 #[cfg(feature = "json")]
 #[test]
