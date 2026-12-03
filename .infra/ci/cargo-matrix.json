@@ -62,6 +62,12 @@
       "features": ["converter", "time"]
     },
     {
+      "name": "converter-time-large-dates",
+      "commands": ["test"],
+      "defaultFeatures": false,
+      "features": ["converter", "time", "time/large-dates"]
+    },
+    {
       "name": "converter-big-integer",
       "commands": ["check", "test", "doc"],
       "defaultFeatures": false,
