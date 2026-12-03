@@ -11,6 +11,8 @@ use std::cmp::Ordering;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
+#[cfg(all(feature = "big-decimal", feature = "big-integer"))]
+use bigdecimal::BigDecimalRef;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 use num_bigint::BigInt;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
@@ -498,6 +500,12 @@ impl<'a> NumberRef<'a> {
                 {
                     return Some(ordering);
                 }
+                #[cfg(feature = "big-decimal")]
+                if policy == NumericComparisonPolicy::Exact
+                    && let Some(ordering) = self.compare_big_decimal_mixed(right)
+                {
+                    return Some(ordering);
+                }
                 return self.compare_exact_rational(right);
             }
         }
@@ -649,6 +657,52 @@ impl<'a> NumberRef<'a> {
     #[inline]
     fn compare_exact_decimal(self, right: NumberRef<'_>) -> Option<Ordering> {
         Some(self.to_exact_decimal()?.cmp(&right.to_exact_decimal()?))
+    }
+
+    #[cfg(feature = "big-decimal")]
+    /// Compares a BigDecimal directly with another exact numeric representation.
+    ///
+    /// The BigDecimal coefficient and any BigInteger operand remain borrowed;
+    /// fixed-width integers and finite floats use bounded exact decimal values.
+    fn compare_big_decimal_mixed(self, right: NumberRef<'_>) -> Option<Ordering> {
+        let (decimal, other, reverse) = match (self.inner, right.inner) {
+            #[cfg(feature = "big-integer")]
+            (NumberRepr::BigDecimal(left), NumberRepr::BigInteger(right)) => {
+                return Some(left.to_ref().cmp(&BigDecimalRef::from(right)));
+            }
+            #[cfg(feature = "big-integer")]
+            (NumberRepr::BigInteger(left), NumberRepr::BigDecimal(right)) => {
+                return Some(right.to_ref().cmp(&BigDecimalRef::from(left)).reverse());
+            }
+            (NumberRepr::BigDecimal(decimal), other) => (decimal, other, false),
+            (other, NumberRepr::BigDecimal(decimal)) => (decimal, other, true),
+            _ => return None,
+        };
+        let other = Self::bounded_exact_decimal(other)?;
+        let ordering = decimal.to_ref().cmp(&other.to_ref());
+        Some(if reverse { ordering.reverse() } else { ordering })
+    }
+
+    /// Creates an exact decimal for fixed-width values and finite floats.
+    #[cfg(feature = "big-decimal")]
+    fn bounded_exact_decimal(value: NumberRepr<'_>) -> Option<BigDecimal> {
+        match value {
+            NumberRepr::Int8(value) => Some(BigDecimal::from(value)),
+            NumberRepr::Int16(value) => Some(BigDecimal::from(value)),
+            NumberRepr::Int32(value) => Some(BigDecimal::from(value)),
+            NumberRepr::Int64(value) => Some(BigDecimal::from(value)),
+            NumberRepr::Int128(value) => Some(BigDecimal::from(value)),
+            NumberRepr::UInt8(value) => Some(BigDecimal::from(value)),
+            NumberRepr::UInt16(value) => Some(BigDecimal::from(value)),
+            NumberRepr::UInt32(value) => Some(BigDecimal::from(value)),
+            NumberRepr::UInt64(value) => Some(BigDecimal::from(value)),
+            NumberRepr::UInt128(value) => Some(BigDecimal::from(value)),
+            NumberRepr::Float32(value) => BigDecimal::try_from(value).ok(),
+            NumberRepr::Float64(value) => BigDecimal::try_from(value).ok(),
+            #[cfg(feature = "big-integer")]
+            NumberRepr::BigInteger(_) => None,
+            NumberRepr::BigDecimal(_) => None,
+        }
     }
 
     /// Compares two finite fixed-width numeric values exactly.

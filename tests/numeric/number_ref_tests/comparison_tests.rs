@@ -118,6 +118,19 @@ fn decimal_parts_to_rational(coefficient: i64, scale: i64) -> BigRational {
     }
 }
 
+/// Converts any BigDecimal coefficient and scale into an independent rational.
+#[cfg(all(feature = "big-decimal", feature = "big-integer"))]
+fn decimal_to_rational(value: &BigDecimal) -> BigRational {
+    let (coefficient, scale) = value.as_bigint_and_scale();
+    let coefficient = coefficient.into_owned();
+    let factor = BigInt::from(10_u8).pow(scale.unsigned_abs() as u32);
+    if scale >= 0 {
+        BigRational::new(coefficient, factor)
+    } else {
+        BigRational::from_integer(coefficient * factor)
+    }
+}
+
 /// Covers exact fixed-width boundaries without integer-to-float projection.
 #[test]
 fn test_number_ref_comparison_exact_fixed_boundaries() {
@@ -791,6 +804,95 @@ fn test_number_ref_exact_decimal_pair_boundaries() {
                 }
             }
         }
+    }
+}
+
+/// Checks borrowed BigDecimal comparisons at ordinary and large scales against
+/// an independent exact-rational oracle in both operand directions.
+#[cfg(all(feature = "big-decimal", feature = "big-integer"))]
+#[test]
+fn test_number_ref_mixed_big_decimal_large_coefficient_oracle_edges() {
+    let large_integer = (BigInt::from(1_u8) << 4096_usize) + BigInt::from(123_u8);
+    for scale in [0_i64, 1] {
+        let decimal_coefficient = if scale == 0 {
+            large_integer.clone()
+        } else {
+            &large_integer * BigInt::from(10_u8)
+        };
+        let decimal = BigDecimal::new(decimal_coefficient, scale);
+        let exact_rational = decimal_to_rational(&decimal);
+        let neighboring_decimal = BigDecimal::new(
+            decimal.as_bigint_and_scale().0.into_owned() + BigInt::from(1_u8),
+            scale,
+        );
+        let candidates = [
+            (
+                NumberRef::from(&large_integer),
+                BigRational::from_integer(large_integer.clone()),
+            ),
+            (
+                NumberRef::from(i128::MAX),
+                BigRational::from_integer(BigInt::from(i128::MAX)),
+            ),
+            (
+                NumberRef::from(u128::MAX),
+                BigRational::from_integer(BigInt::from(u128::MAX)),
+            ),
+            (
+                NumberRef::from(f32::MAX),
+                finite_f64_to_rational(f64::from(f32::MAX)),
+            ),
+            (NumberRef::from(f64::MAX), finite_f64_to_rational(f64::MAX)),
+        ];
+        for (other, other_rational) in candidates {
+            let expected = exact_rational.cmp(&other_rational);
+            assert_exact(NumberRef::from(&decimal), other, Some(expected));
+        }
+        assert_exact(
+            NumberRef::from(&neighboring_decimal),
+            NumberRef::from(&decimal),
+            Some(Ordering::Greater),
+        );
+        assert_exact(
+            NumberRef::from(&neighboring_decimal),
+            NumberRef::from(&large_integer),
+            Some(Ordering::Greater),
+        );
+    }
+
+    for scale in [4096_i64, 4097] {
+        let coefficient = BigInt::from(10_u8).pow(scale as u32);
+        let decimal = BigDecimal::new(coefficient, scale);
+        let neighbor = BigDecimal::new(BigInt::from(10_u8).pow(scale as u32) + BigInt::from(1_u8), scale);
+        let expected = decimal_to_rational(&decimal);
+        let one_integer = BigInt::from(1_u8);
+        for (other, other_rational) in [
+            (
+                NumberRef::from(&one_integer),
+                BigRational::from_integer(one_integer.clone()),
+            ),
+            (
+                NumberRef::from(1_i128),
+                BigRational::from_integer(BigInt::from(1_u8)),
+            ),
+            (
+                NumberRef::from(1_u128),
+                BigRational::from_integer(BigInt::from(1_u8)),
+            ),
+            (NumberRef::from(1.0_f32), finite_f64_to_rational(1.0)),
+            (NumberRef::from(1.0_f64), finite_f64_to_rational(1.0)),
+        ] {
+            assert_exact(
+                NumberRef::from(&decimal),
+                other,
+                Some(expected.cmp(&other_rational)),
+            );
+        }
+        assert_exact(
+            NumberRef::from(&neighbor),
+            NumberRef::from(&one_integer),
+            Some(Ordering::Greater),
+        );
     }
 }
 
