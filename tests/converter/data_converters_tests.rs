@@ -47,8 +47,11 @@ fn test_trusted_batch_capacity_overflow_is_a_hint() {
         static CONVERSIONS: Cell<usize> = const { Cell::new(0) };
     }
 
-    #[derive(Clone)]
+    #[derive(Clone, Copy)]
     struct CountedSource;
+
+    const SOURCE_LEN: usize = isize::MAX as usize + 1;
+    static VALUES: [CountedSource; SOURCE_LEN] = [CountedSource; SOURCE_LEN];
 
     impl<'a> From<CountedSource> for qubit_datatype::converter::DataConverter<'a> {
         fn from(_: CountedSource) -> Self {
@@ -94,19 +97,12 @@ fn test_trusted_batch_capacity_overflow_is_a_hint() {
         assert_eq!(error.source_index(), 1);
         CONVERSIONS.with(|count| assert_eq!(count.get(), 2));
     };
-    let source_len = isize::MAX as usize + 1;
+    run(&|session| {
+        DataConverters::from(Vec::from(VALUES)).to_vec_in(session)
+    });
 
-    let make_values = || {
-        let mut values = Vec::<CountedSource>::new();
-        // SAFETY: CountedSource is a zero-sized type with no drop glue, so every
-        // length is valid and no allocation or initialized element is required.
-        unsafe { values.set_len(source_len) };
-        values
-    };
-
-    run(&|session| DataConverters::from(make_values()).to_vec_in(session));
-
-    let values = make_values();
+    let values = Vec::from(VALUES);
+    assert_eq!(values.len(), SOURCE_LEN);
     run(&|session| DataConverters::from(&values).to_vec_in(session));
     run(&|session| DataConverters::from(values.as_slice()).to_vec_in(session));
 }
