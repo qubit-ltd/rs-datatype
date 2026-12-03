@@ -70,6 +70,15 @@ locked dependency and target shapes, not universal `serde_json` guarantees.
 Custom targets calling `AdmittedConversion::decode_json()` use the same text
 deserializer boundary.
 
+The built-in `serde_json::Value` path in `structured.rs` delegates text
+materialization to `serde_json`, so duplicate object keys follow backend
+materialization behavior and the last value is retained. `StringMap` instead
+uses `StringMapVisitor` to check each key while reading and reject duplicates;
+this is only possible before materialization erases duplicate-key information.
+`Value` accepts arrays and objects with non-string values. `StringMap` requires
+an object with unique keys and string values. These shape and duplicate failures
+remain `InvalidValue` with a `Deserialize` JSON diagnostic.
+
 JSON decode failures retain only a datatype-owned category and optional line
 and column through `DataConversionError::json_diagnostic()`. This metadata
 never includes input values, keys, or backend error text. Coordinates refer to
