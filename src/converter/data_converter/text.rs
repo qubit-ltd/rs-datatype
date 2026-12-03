@@ -503,6 +503,9 @@ fn parse_date(value: &str) -> Option<Date> {
 /// digits, otherwise `None`.
 #[cfg(feature = "time")]
 fn parse_time(value: &str) -> Option<Time> {
+    if value.len() > 18 {
+        return None;
+    }
     let (whole, fraction) = value
         .split_once('.')
         .map_or((value, None), |(whole, fraction)| (whole, Some(fraction)));
@@ -534,6 +537,9 @@ fn parse_time(value: &str) -> Option<Time> {
 #[cfg(feature = "time")]
 #[inline]
 fn parse_datetime(value: &str) -> Option<PrimitiveDateTime> {
+    if value.len() > 29 {
+        return None;
+    }
     let (date, time) = value.split_once('T')?;
     Some(PrimitiveDateTime::new(parse_date(date)?, parse_time(time)?))
 }
@@ -562,7 +568,7 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
     let invalid_syntax = || InvalidValueReason::InvalidSyntax {
         expected: "RFC 3339 timestamp with offset and at most nine fractional digits",
     };
-    if bytes.len() < 20
+    if !(20..=35).contains(&bytes.len())
         || !bytes.is_ascii()
         || !bytes[..4].iter().all(u8::is_ascii_digit)
         || bytes[4] != b'-'
@@ -603,49 +609,6 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
         && suffix[4..6].iter().all(u8::is_ascii_digit);
     if !has_utc_designator && !has_numeric_offset {
         return Err(invalid_syntax());
-    }
-
-    // Guard only the two UTC year-edge crossings before `time` 0.3.55's
-    // parser, whose offset normalization can panic at those edges. Validate
-    // the local components first so malformed dates remain syntax errors.
-    if has_numeric_offset && matches!(suffix[0], b'+' | b'-') {
-        let year = u16::from(bytes[0] - b'0') * 1_000
-            + u16::from(bytes[1] - b'0') * 100
-            + u16::from(bytes[2] - b'0') * 10
-            + u16::from(bytes[3] - b'0');
-        let month_number = (bytes[5] - b'0') * 10 + (bytes[6] - b'0');
-        let day = (bytes[8] - b'0') * 10 + (bytes[9] - b'0');
-        let hour = (bytes[11] - b'0') * 10 + bytes[12] - b'0';
-        let minute = (bytes[14] - b'0') * 10 + bytes[15] - b'0';
-        let second = (bytes[17] - b'0') * 10 + bytes[18] - b'0';
-        let local_components_valid = if let (Ok(month), Ok(_)) = (
-            time::Month::try_from(month_number),
-            Time::from_hms(hour, minute, second),
-        ) {
-            if Date::from_calendar_date(i32::from(year), month, day).is_err() {
-                return Err(invalid_syntax());
-            }
-            true
-        } else {
-            false
-        };
-
-        let offset_hour = (suffix[1] - b'0') * 10 + suffix[2] - b'0';
-        let offset_minute = (suffix[4] - b'0') * 10 + suffix[5] - b'0';
-        if local_components_valid && offset_hour <= 23 && offset_minute <= 59 {
-            let local_seconds = u32::from(hour) * 3_600 + u32::from(minute) * 60 + u32::from(second);
-            let offset_seconds = u32::from(offset_hour) * 3_600 + u32::from(offset_minute) * 60;
-            let crosses_upper_year = suffix[0] == b'-'
-                && year == 9_999
-                && month_number == 12
-                && day == 31
-                && local_seconds + offset_seconds >= 86_400;
-            let crosses_lower_year =
-                suffix[0] == b'+' && year == 0 && month_number == 1 && day == 1 && local_seconds < offset_seconds;
-            if crosses_upper_year || crosses_lower_year {
-                return Err(InvalidValueReason::OutOfRange);
-            }
-        }
     }
 
     let mut canonical = bytes.to_vec();

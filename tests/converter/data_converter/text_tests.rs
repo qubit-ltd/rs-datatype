@@ -129,6 +129,101 @@ fn test_data_converter_canonical_temporal_text_formats() {
 
 #[test]
 #[cfg(feature = "time")]
+fn test_temporal_text_length_boundaries() {
+    let time = "10:11:12.123456789";
+    let datetime = "2026-07-12T10:11:12.123456789";
+    let instant = "2026-07-12T10:11:12.123456789+01:30";
+    assert_eq!(time.len(), 18);
+    assert_eq!(datetime.len(), 29);
+    assert_eq!(instant.len(), 35);
+    assert!(DataConverter::from(time).to::<Time>().is_ok());
+    assert!(DataConverter::from(datetime).to::<PrimitiveDateTime>().is_ok());
+    assert!(DataConverter::from(instant).to::<UtcDateTime>().is_ok());
+
+    for (text, to) in [
+        (format!("{time}0"), DataType::Time),
+        (format!("{time}{}", "0".repeat(4_096)), DataType::Time),
+        (format!("{datetime}0"), DataType::DateTime),
+        (format!("{datetime}{}", "0".repeat(4_096)), DataType::DateTime),
+        (format!("{instant}0"), DataType::Instant),
+        (format!("{instant}{}", "0".repeat(4_096)), DataType::Instant),
+    ] {
+        let result = match to {
+            DataType::Time => DataConverter::from(text.as_str()).to::<Time>().map(|_| ()),
+            DataType::DateTime => DataConverter::from(text.as_str())
+                .to::<PrimitiveDateTime>()
+                .map(|_| ()),
+            DataType::Instant => DataConverter::from(text.as_str()).to::<UtcDateTime>().map(|_| ()),
+            _ => unreachable!(),
+        };
+        assert!(
+            matches!(result, Err(ref error) if error.kind() == DataConversionErrorKind::InvalidValue
+                && error.to_type() == to
+                && matches!(error.reason(), Some(InvalidValueReason::InvalidSyntax { .. }))),
+            "unexpected result for {to:?} text of length {}: {result:?}",
+            text.len(),
+        );
+    }
+
+    for (text, to) in [
+        (format!(" {time} \n"), DataType::Time),
+        (format!(" {datetime} \n"), DataType::DateTime),
+        (format!(" {instant} \n"), DataType::Instant),
+    ] {
+        let strict = ConversionPolicy::default();
+        let friendly = ConversionPolicy::env_friendly();
+        match to {
+            DataType::Time => {
+                assert!(DataConverter::from(text.as_str())
+                    .to_with::<Time>(&strict, ConversionLimits::default_ref())
+                    .is_err());
+                assert!(DataConverter::from(text.as_str())
+                    .to_with::<Time>(&friendly, ConversionLimits::default_ref())
+                    .is_ok());
+            }
+            DataType::DateTime => {
+                assert!(DataConverter::from(text.as_str())
+                    .to_with::<PrimitiveDateTime>(&strict, ConversionLimits::default_ref())
+                    .is_err());
+                assert!(DataConverter::from(text.as_str())
+                    .to_with::<PrimitiveDateTime>(&friendly, ConversionLimits::default_ref())
+                    .is_ok());
+            }
+            DataType::Instant => {
+                assert!(DataConverter::from(text.as_str())
+                    .to_with::<UtcDateTime>(&strict, ConversionLimits::default_ref())
+                    .is_err());
+                assert!(DataConverter::from(text.as_str())
+                    .to_with::<UtcDateTime>(&friendly, ConversionLimits::default_ref())
+                    .is_ok());
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    let policy = ConversionPolicy::env_friendly();
+    let mut session = ConversionSession::new(&policy, ConversionLimits::default_ref());
+    let padded_time = format!(" {time} \n");
+    let padded_datetime = format!(" {datetime} \n");
+    let padded_instant = format!(" {instant} \n");
+    assert!(DataConverter::from(padded_time.as_str())
+        .to_in::<Time>(&mut session)
+        .is_ok());
+    assert!(DataConverter::from(padded_datetime.as_str())
+        .to_in::<PrimitiveDateTime>(&mut session)
+        .is_ok());
+    assert!(DataConverter::from(padded_instant.as_str())
+        .to_in::<UtcDateTime>(&mut session)
+        .is_ok());
+    assert_eq!(session.items_used(), 3);
+    assert_eq!(
+        session.input_bytes_used(),
+        (padded_time.len() + padded_datetime.len() + padded_instant.len()) as u64,
+    );
+}
+
+#[test]
+#[cfg(feature = "time")]
 fn test_instant_fraction_precision_boundary() {
     let profiles = [
         ConversionPolicy::default(),
