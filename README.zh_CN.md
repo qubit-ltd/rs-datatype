@@ -71,14 +71,13 @@ fn main() -> Result<(), DataConversionError> {
 或让超大输入消耗无边界的资源。本 crate 将三类问题分开处理：
 
 - `DataType` 与 `DataTypeOf` 为 schema 和元数据提供稳定的类型词汇。
-- `NumberRef` 不经由 `f64` 就能比较不同数值表示；验证、存储、确定性排序和键应使用 `Exact`。
+- `NumberRef` 不经由 `f64` 就能比较不同数值表示；排序或构造有序键前要先处理 NaN，因为它没有顺序。验证、存储、确定性排序和键应使用 `Exact`。
 - `DataConverter`、`ConversionPolicy` 与 `ConversionLimits` 分别描述转换语义和资源边界；
   只有多次调用必须共享累计操作预算时才需要复用 `ConversionSession`。
 
 ## 能力边界
 
-本 crate 支持已文档化的来源/目标组合，对不支持的组合返回
-`DataConversionErrorKind::Unsupported`。它不是通用序列化框架，也不会让任意类型对自动变得可转换。
+能力矩阵只描述内置目标。会话先进行条目准入，再分派转换；内置 `Unset` 来源会在分派前返回 `Missing`。自定义 `DataConversionTarget` 可以接受矩阵之外的组合。内置目标不支持的组合返回 `DataConversionErrorKind::Unsupported`。本 crate 不是通用序列化框架，也不会让任意类型对自动变得可转换。
 
 严格转换是默认行为：保留空白，并拒绝小数转整数截断、数值转浮点舍入、文本转浮点舍入和
 不精确的 Duration 输出。只有领域规则确实需要时，才选择 `ConversionPolicy::lossy()` 或
@@ -88,8 +87,7 @@ fn main() -> Result<(), DataConversionError> {
 数值文本语法按目标类型区分：`BigDecimal` 保留其解析器接受的下划线形式，整数目标则会拒绝。
 详见[用户手册中的数值文本说明](doc/user_guide.zh_CN.md#profile-与数值文本语法)。
 
-将文本转换为 `time::UtcDateTime` 需要同时启用 `converter` 和 `time`。输入须为带显式
-`Z/z` 或 `±HH:MM` 偏移的 RFC 3339；日期与时间之间接受 `T`、`t` 或单个 ASCII 空格。
+`Date` 使用 `YYYY-MM-DD`，`Time` 使用 `HH:MM:SS[.fraction]`，`PrimitiveDateTime` 要求大写 `T` 且不带偏移。将文本转换为 `time::UtcDateTime` 需要同时启用 `converter` 和 `time`；Instant 输入须带显式 `Z/z` 或 `±HH:MM` 偏移，日期与时间之间接受 `T`、`t` 或单个 ASCII 空格。
 秒的小数部分允许 1 至 9 位。所有策略都会拒绝多余位数（包括尾随零）、错误分隔符和闰秒。
 UTC 归一化后的年份若超出 `0000` 至 `9999`，会返回 `OutOfRange`，即使启用了
 `time/large-dates` 也是如此。

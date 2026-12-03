@@ -53,11 +53,7 @@ feature 的 `qubit-datatype = "0.16"` 即可。
 
 ### 核心工作流
 
-严格策略是默认值：它保留空白，只接受默认的布尔字面量，并拒绝会损失精度的数值和
-Duration 转换。处理环境变量风格的输入时，通常应明确选用 `env_friendly()`。布尔字面量
-匹配优先于数值文本字节数限制。未知布尔文本若超过 `numeric.max_text_bytes`，会返回
-`NumericTextBytes` 限额错误，即使它不是合法整数语法；未超限的未知文本仍返回
-`InvalidBoolean`。错误包含类型和资源上下文，不会保留来源值。
+严格策略是默认值：保留空白，并拒绝会损失精度的数值和 Duration 转换。默认布尔字面量为 `true` 和 `false`，按 ASCII 字母大小写折叠匹配；可独立设置 `case_sensitive`。字面量匹配先于长度检查。未匹配的文本依次检查 `numeric.max_text_bytes`、整数词法和 `BooleanNumericPolicy`（默认为 `ZeroOrOne`）。因此 `+01` 为真、`-0` 为假，而 `2` 返回 `InvalidBoolean`；将策略设为 `BooleanNumericPolicy::Reject` 即可只接受字面量。超长的未匹配文本会先返回 `NumericTextBytes` 限额错误。错误包含类型和资源上下文，不会保留来源值。处理环境变量风格的输入时，通常可明确选用 `env_friendly()`。
 
 ```rust
 use std::time::Duration;
@@ -276,7 +272,7 @@ fn main() -> Result<(), DataConversionError> {
 
 ### 比较不同数值表示
 
-验证、存储、确定性排序和键应选用 `NumericComparisonPolicy::Exact`。`Approximate` 仅适合
+验证、存储、确定性排序和键应选用 `NumericComparisonPolicy::Exact`。排序或构造有序键前必须先拒绝或处理 NaN，因为它没有顺序。`Approximate` 仅适合
 成对的 IEEE 风格比较：混合表示时它可能不具备传递性，因此不能用于实现 `Ord`、排序、
 分组或构造有序映射和有序集合的键。
 
@@ -295,7 +291,7 @@ fn main() {
 }
 ```
 
-NaN 没有顺序；正零和负零相等。
+NaN 没有顺序；正零和负零相等。即使使用 `Exact` 排序，也应先移除或显式处理 NaN。
 
 固定宽度数值的比较不需要堆分配。部分涉及 `BigInt` 或 `BigDecimal` 的路径可能会克隆系数，
 或构造精确有理数、十进制数，成本会随数值表示规模增长；某些大数之间也有直接比较路径。
@@ -477,6 +473,17 @@ fn main() {
 }
 ```
 
+### 时间文本形式
+
+| 目标类型 | 接受的文本形式 |
+| --- | --- |
+| `Date` | `YYYY-MM-DD` |
+| `Time` | `HH:MM:SS[.fraction]` |
+| `PrimitiveDateTime` | `YYYY-MM-DDTHH:MM:SS[.fraction]`，大写 `T`，不带偏移 |
+| `Instant`（`UtcDateTime`） | 日期和时刻之间可用 `T`、`t` 或一个 ASCII 空格，末尾必须带 `Z/z` 或 `±HH:MM` 偏移 |
+
+例如，`2024-06-15 12:30:45Z` 可作为 `Instant` 输入；同样的空格分隔形式不能作为 `PrimitiveDateTime` 输入，后者必须使用大写 `T`。`Date` 和 `PrimitiveDateTime` 的规范字符串输出要求年份位于 `0000..=9999`；Instant 输出为 UTC，并保留 `+00:00`。已构造的时间值转换为同一类型时保持身份语义，不受文本年份限制影响。
+
 ### 精确处理 Instant 文本
 
 `time` 会提供时间类型映射；若要把文本转换成这些类型，还需同时启用 `converter`。
@@ -553,7 +560,7 @@ Unicode 字符计数，`Deserialize` 的列按 UTF-8 字节计数。并非每种
 
 | 现象 | 先检查什么 | 处理方式 |
 | --- | --- | --- |
-| `Unsupported` | 当前 feature 和来源/目标类型组合 | 启用 `converter` 及匹配的富类型 feature，或改用受支持的目标类型。 |
+| `Unsupported` | 能力矩阵只覆盖内置目标；检查 feature 与来源/目标组合。会话条目准入先于分派，而内置 `Unset` 会先返回 `Missing`。 | 启用 `converter` 和匹配的富类型 feature，选择内置支持的目标，或实现自定义 `DataConversionTarget` 扩展组合。 |
 | `" 42 "` 返回 `InvalidValue` | 严格策略不会 trim | 只有确实希望忽略空白时才显式使用 `ConversionPolicy::env_friendly()`。 |
 | `"3.9"` 不能转整数 | 严格数值规则会保留精度 | 保持拒绝，或明确选择 `ConversionPolicy::lossy()`。 |
 | `LimitExceeded` | 单值限制与会话限制 | 先确认输入可信，再有针对性地提高对应限制。 |

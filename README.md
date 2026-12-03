@@ -78,15 +78,14 @@ consume unbounded work. This crate keeps three concerns separate:
 
 - `DataType` and `DataTypeOf` provide a stable vocabulary for schemas and metadata.
 - `NumberRef` compares unlike numeric representations without routing integers
-  through `f64`; use `Exact` for validation, storage, deterministic ordering, and keys.
+  through `f64`; handle NaN before sorting or creating ordered keys because it is unordered. Use `Exact` for validation, storage, deterministic ordering, and keys.
 - `DataConverter`, `ConversionPolicy`, and `ConversionLimits` make conversion
   semantics and resource bounds explicit. Use `ConversionSession` only when
   several calls must share a cumulative operation budget.
 
 ## What it provides—and does not provide
 
-The crate supports its documented source/target pairs and reports unsupported
-pairs as `DataConversionErrorKind::Unsupported`. It is not a general-purpose
+The capability matrix describes built-in targets only. Session item admission happens before dispatch, and a built-in `Unset` source returns `Missing` before dispatch. Custom `DataConversionTarget` implementations may accept additional pairs. Unsupported built-in pairs return `DataConversionErrorKind::Unsupported`. It is not a general-purpose
 serialization framework and does not make arbitrary pairs convertible.
 
 Strict conversion is the default: it preserves whitespace and rejects
@@ -100,9 +99,7 @@ Numeric text syntax is target-specific: `BigDecimal` preserves underscore
 forms accepted by its parser, while integer targets reject them. See the
 [numeric text section of the user guide](doc/user_guide.md#profiles-and-numeric-text-syntax).
 
-Text converted to `time::UtcDateTime` requires both `converter` and `time`.
-Use RFC 3339 with an explicit `Z/z` or `±HH:MM` offset; `T`, `t`, and one
-ASCII space are accepted between date and time. Fractions contain one to nine
+Text converted to `time::UtcDateTime` requires both `converter` and `time`. `Date` uses `YYYY-MM-DD`, `Time` uses `HH:MM:SS[.fraction]`, and `PrimitiveDateTime` requires uppercase `T` with no offset. Instant uses RFC 3339 with explicit `Z/z` or `±HH:MM`; its date/time separator accepts `T`, `t`, or one ASCII space. Fractions contain one to nine
 digits. Extra digits (including trailing zeros), malformed delimiters, and
 leap seconds are rejected under every policy. UTC normalization outside years
 `0000` through `9999` returns `OutOfRange`, even with `time/large-dates`.
