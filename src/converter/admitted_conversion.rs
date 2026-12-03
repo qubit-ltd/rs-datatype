@@ -71,10 +71,7 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     ///
     /// An admitted conversion bound to the charged source and context.
     #[inline]
-    pub(crate) fn new(
-        source: DataConverter<'source>,
-        context: ConversionContext<'session, 'policy>,
-    ) -> Self {
+    pub(crate) fn new(source: DataConverter<'source>, context: ConversionContext<'session, 'policy>) -> Self {
         Self { source, context }
     }
 
@@ -224,10 +221,7 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     /// payload to the cumulative budget; a rejected call commits neither.
     #[cfg(feature = "json")]
     #[inline]
-    pub fn account_json_value(
-        &mut self,
-        value: &serde_json::Value,
-    ) -> Result<(), DataConversionError> {
+    pub fn account_json_value(&mut self, value: &serde_json::Value) -> Result<(), DataConversionError> {
         self.context.account_json_value(value)
     }
 
@@ -291,9 +285,7 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     ///
     /// The admitted source and its bound conversion context.
     #[inline]
-    pub(crate) fn into_parts(
-        self,
-    ) -> (DataConverter<'source>, ConversionContext<'session, 'policy>) {
+    pub(crate) fn into_parts(self) -> (DataConverter<'source>, ConversionContext<'session, 'policy>) {
         (self.source, self.context)
     }
 }

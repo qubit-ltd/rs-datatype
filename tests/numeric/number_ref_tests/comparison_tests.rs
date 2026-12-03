@@ -980,7 +980,8 @@ fn test_number_ref_comparison_decimal_sign_and_zero_fast_paths_preserve_semantic
     );
 }
 
-/// Keeps successful finite approximate projection distinct from exact comparison.
+/// Keeps successful finite approximate projection distinct from exact
+/// comparison.
 #[cfg(feature = "big-decimal")]
 #[test]
 fn test_number_ref_approximate_projection_remains_approximate() {

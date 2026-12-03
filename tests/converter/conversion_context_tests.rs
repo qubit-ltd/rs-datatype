@@ -117,9 +117,7 @@ impl DataTypeOf for AccountSourceJson {
 impl DataConversionTarget for AccountSourceJson {
     fn convert(mut input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
         let value = match input.source() {
-            DataConverter::String(text) => {
-                serde_json::from_str(text).expect("the test source contains valid JSON")
-            }
+            DataConverter::String(text) => serde_json::from_str(text).expect("the test source contains valid JSON"),
             _ => return Err(input.unsupported()),
         };
         input.account_json_value(&value)?;
@@ -148,11 +146,7 @@ impl DataConversionTarget for RejectedString {
         let to = input.to_type();
         input.write_string(|writer: &mut ConversionStringWriter<'_>| {
             writer.write_str("discard")?;
-            Err(DataConversionError::invalid(
-                from,
-                to,
-                InvalidValueReason::OutOfRange,
-            ))
+            Err(DataConversionError::invalid(from, to, InvalidValueReason::OutOfRange))
         })?;
         Ok(Self)
     }
@@ -172,10 +166,7 @@ fn test_admitted_conversion_does_not_double_charge_top_level_item() {
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
 
-    assert_eq!(
-        DataConverter::from("42").to_in::<Port>(&mut session),
-        Ok(Port(42))
-    );
+    assert_eq!(DataConverter::from("42").to_in::<Port>(&mut session), Ok(Port(42)));
     assert_eq!(session.items_used(), 1);
     assert_eq!(session.input_bytes_used(), 2);
     assert_eq!(
@@ -192,11 +183,7 @@ fn test_admitted_conversion_does_not_double_charge_top_level_item() {
 fn test_context_write_string_rolls_back_rendered_output() {
     let policy = ConversionPolicy::strict();
     let limits = ConversionLimits::builder()
-        .operation_limits(
-            ConversionOperationLimits::builder()
-                .max_output_bytes(16)
-                .build(),
-        )
+        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(16).build())
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
 
@@ -214,11 +201,7 @@ fn test_context_write_string_rolls_back_rendered_output() {
 fn test_context_json_operations_bind_budget_errors_to_the_active_conversion() {
     let policy = ConversionPolicy::strict();
     let limits = ConversionLimits::builder()
-        .operation_limits(
-            ConversionOperationLimits::builder()
-                .max_output_bytes(8)
-                .build(),
-        )
+        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(8).build())
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
 
@@ -238,11 +221,7 @@ fn test_context_json_operations_bind_budget_errors_to_the_active_conversion() {
 fn test_json_descriptor_delegation_accounts_original_value_once() {
     let policy = ConversionPolicy::strict();
     let limits = ConversionLimits::builder()
-        .operation_limits(
-            ConversionOperationLimits::builder()
-                .max_structured_nodes(2)
-                .build(),
-        )
+        .operation_limits(ConversionOperationLimits::builder().max_structured_nodes(2).build())
         .build();
 
     for consuming in [false, true] {
@@ -250,8 +229,7 @@ fn test_json_descriptor_delegation_accounts_original_value_once() {
         let mut session = ConversionSession::new(&policy, &limits);
         if consuming {
             assert_eq!(
-                DataConverter::from(value.clone())
-                    .into_target_in::<JsonValueDelegation>(&mut session),
+                DataConverter::from(value.clone()).into_target_in::<JsonValueDelegation>(&mut session),
                 Ok(JsonValueDelegation(value.clone()))
             );
         } else {
@@ -276,11 +254,7 @@ fn test_json_descriptor_delegation_accounts_original_value_once() {
 fn test_json_helpers_charge_independently_and_keep_successful_usage_on_error() {
     let policy = ConversionPolicy::strict();
     let limits = ConversionLimits::builder()
-        .operation_limits(
-            ConversionOperationLimits::builder()
-                .max_structured_nodes(6)
-                .build(),
-        )
+        .operation_limits(ConversionOperationLimits::builder().max_structured_nodes(6).build())
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let error = DataConverter::from("[0]")
@@ -300,20 +274,13 @@ fn test_context_json_decode_checks_text_limit_before_parsing() {
     let policy = ConversionPolicy::strict();
     for text in ["null", "\"µ\"", "xxxx", " null "] {
         let limits = ConversionLimits::builder()
-            .structured_limits(
-                StructuredConversionLimits::builder()
-                    .max_text_bytes(3)
-                    .build(),
-            )
+            .structured_limits(StructuredConversionLimits::builder().max_text_bytes(3).build())
             .build();
         let mut session = ConversionSession::new(&policy, &limits);
         let error = DataConverter::from(text)
             .to_in::<JsonRoundTrip>(&mut session)
             .expect_err("JSON bytes exceed the text point limit");
-        assert_eq!(
-            error.resource(),
-            Some(ConversionResource::StructuredTextBytes)
-        );
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredTextBytes));
         assert_eq!(error.from_type(), Some(DataType::String));
         assert_eq!(error.to_type(), DataType::Json);
         assert_eq!(error.configured_limit(), Some(3));
@@ -326,10 +293,7 @@ fn test_context_json_decode_checks_text_limit_before_parsing() {
         let builtin = DataConverter::from(text)
             .to_with::<Value>(&policy, &limits)
             .expect_err("the built-in path also checks these bytes first");
-        assert_eq!(
-            builtin.resource(),
-            Some(ConversionResource::StructuredTextBytes)
-        );
+        assert_eq!(builtin.resource(), Some(ConversionResource::StructuredTextBytes));
     }
 }
 
@@ -339,19 +303,15 @@ fn test_context_json_decode_checks_text_limit_before_parsing() {
 fn test_context_json_decode_accepts_text_at_byte_limit() {
     let policy = ConversionPolicy::strict();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_text_bytes(4)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_text_bytes(4).build())
         .build();
     for text in ["null", "\"µ\""] {
-        assert!(DataConverter::from(text)
-            .to_with::<Value>(&policy, &limits)
-            .is_ok());
-        assert!(DataConverter::from(text)
-            .to_with::<JsonRoundTrip>(&policy, &limits)
-            .is_ok());
+        assert!(DataConverter::from(text).to_with::<Value>(&policy, &limits).is_ok());
+        assert!(
+            DataConverter::from(text)
+                .to_with::<JsonRoundTrip>(&policy, &limits)
+                .is_ok()
+        );
     }
 }
 
@@ -362,11 +322,7 @@ fn test_context_json_decode_accepts_text_at_byte_limit() {
 fn test_context_json_decode_text_rejection_allows_later_conversion() {
     let policy = ConversionPolicy::strict();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_text_bytes(3)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_text_bytes(3).build())
         .operation_limits(
             ConversionOperationLimits::builder()
                 .max_items(2)
@@ -378,16 +334,11 @@ fn test_context_json_decode_text_rejection_allows_later_conversion() {
     let error = DataConverter::from("null")
         .to_in::<JsonRoundTrip>(&mut session)
         .expect_err("four bytes exceed the point limit");
-    assert_eq!(
-        error.resource(),
-        Some(ConversionResource::StructuredTextBytes)
-    );
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredTextBytes));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
     assert_eq!(session.output_bytes_used(), 0);
-    assert!(DataConverter::from("0")
-        .to_in::<JsonRoundTrip>(&mut session)
-        .is_ok());
+    assert!(DataConverter::from("0").to_in::<JsonRoundTrip>(&mut session).is_ok());
     assert_eq!(session.items_used(), 2);
     assert_eq!(session.input_bytes_used(), 5);
     assert_eq!(session.output_bytes_used(), 1);

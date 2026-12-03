@@ -395,9 +395,8 @@ fn test_big_decimal_mixed_same_sign_comparisons_avoid_large_coefficient_copies()
     .enumerate()
     {
         for policy in [NumericComparisonPolicy::Exact, NumericComparisonPolicy::Approximate] {
-            let (actual, allocations, large_allocations) = count_allocation_details(|| {
-                std::hint::black_box(decimal).compare(std::hint::black_box(other), policy)
-            });
+            let (actual, allocations, large_allocations) =
+                count_allocation_details(|| std::hint::black_box(decimal).compare(std::hint::black_box(other), policy));
             eprintln!(
                 "case {case_index}, {policy:?}: {allocations} allocation(s), {large_allocations} large allocation(s)"
             );
