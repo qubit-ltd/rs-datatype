@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use qubit_budget::MeasuredBudgetError;
 use qubit_budget::json::JsonMeasurement;
+use qubit_budget::json::JsonValueTransaction;
 #[cfg(feature = "json")]
 use serde_json::Value;
 
@@ -38,13 +39,15 @@ use crate::datatype::DataType;
 /// * `depth` - Nesting depth of the map in the structured value.
 /// * `session` - Conversion session whose budget is updated transactionally.
 ///
+/// # Errors
+///
+/// If admission fails, entries are replayed in canonical key order so the
+/// reported resource and measurement do not depend on the map's hasher.
+/// Failed admission does not commit the map.
+///
 /// # Returns
 ///
 /// `Ok(())` after all map entries are admitted and committed.
-///
-/// # Errors
-///
-/// Returns the first budget error; failed admission does not commit the map.
 pub(super) fn account_string_map_structure(
     value: &HashMap<String, String>,
     depth: usize,
@@ -55,15 +58,37 @@ pub(super) fn account_string_map_structure(
         depth,
         entries: value.len(),
     })?;
+    match admit_string_map_entries(&mut transaction, value.iter(), depth) {
+        Ok(()) => transaction.commit(),
+        Err(_) => {
+            drop(transaction);
+
+            let mut replay = session.structured_transaction();
+            replay.try_admit(JsonMeasurement::Object {
+                depth,
+                entries: value.len(),
+            })?;
+            admit_string_map_entries(&mut replay, sorted_string_map_entries(value), depth)?;
+            replay.commit()
+        }
+    }
+}
+
+/// Stages each map key and value using the same structured measurement rules.
+fn admit_string_map_entries<'a>(
+    transaction: &mut JsonValueTransaction<'_, ConversionResource, u64>,
+    entries: impl IntoIterator<Item = (&'a String, &'a String)>,
+    depth: usize,
+) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
     let value_depth = depth.saturating_add(1);
-    for (key, value) in value {
+    for (key, value) in entries {
         transaction.try_admit(JsonMeasurement::Key { bytes: key.len() })?;
         transaction.try_admit(JsonMeasurement::String {
             depth: value_depth,
             bytes: value.len(),
         })?;
     }
-    transaction.commit()
+    Ok(())
 }
 
 /// Accounts a materialized JSON value through rs-budget's canonical traversal.
