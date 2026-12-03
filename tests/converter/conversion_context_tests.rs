@@ -85,6 +85,66 @@ impl DataTypeOf for JsonAccountingFailure {
     const DATA_TYPE: DataType = DataType::Json;
 }
 
+/// Decodes JSON and returns before any other JSON helper runs.
+#[cfg(feature = "json")]
+#[derive(Debug)]
+struct DecodeJsonOnly;
+
+#[cfg(feature = "json")]
+impl DataTypeOf for DecodeJsonOnly {
+    const DATA_TYPE: DataType = DataType::Json;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for DecodeJsonOnly {
+    fn convert(mut input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        let text = match input.source() {
+            DataConverter::String(value) => value.to_string(),
+            _ => return Err(input.unsupported()),
+        };
+        let _: Value = input.decode_json(text.as_bytes())?;
+        Ok(Self)
+    }
+}
+
+/// Accounts JSON and returns before encoding it.
+#[cfg(feature = "json")]
+#[derive(Debug)]
+struct AccountJsonOnly;
+
+#[cfg(feature = "json")]
+impl DataTypeOf for AccountJsonOnly {
+    const DATA_TYPE: DataType = DataType::Json;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for AccountJsonOnly {
+    fn convert(mut input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        let value = serde_json::json!([0]);
+        input.account_json_value(&value)?;
+        Ok(Self)
+    }
+}
+
+/// Encodes JSON and returns immediately.
+#[cfg(feature = "json")]
+#[derive(Debug)]
+struct EncodeJsonOnly;
+
+#[cfg(feature = "json")]
+impl DataTypeOf for EncodeJsonOnly {
+    const DATA_TYPE: DataType = DataType::Json;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for EncodeJsonOnly {
+    fn convert(mut input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        let value = serde_json::json!([0]);
+        let _ = input.encode_json(&value)?;
+        Ok(Self)
+    }
+}
+
 #[cfg(feature = "json")]
 impl DataConversionTarget for JsonAccountingFailure {
     fn convert(mut input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
@@ -267,6 +327,50 @@ fn test_json_helpers_charge_independently_and_keep_successful_usage_on_error() {
     assert_eq!(session.output_bytes_used(), 3);
 }
 
+/// Each JSON helper commits its own exact budget delta on success.
+#[cfg(feature = "json")]
+#[test]
+fn test_json_helper_success_budget_deltas_are_observable_per_operation() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::default();
+
+    let mut decode_session = ConversionSession::new(&policy, &limits);
+    assert!(
+        DataConverter::from("[0]")
+            .to_in::<DecodeJsonOnly>(&mut decode_session)
+            .is_ok()
+    );
+    assert_eq!(decode_session.items_used(), 1);
+    assert_eq!(decode_session.input_bytes_used(), 3);
+    assert_eq!(decode_session.structured_nodes_used(), 2);
+    assert_eq!(decode_session.structured_payload_bytes_used(), 1);
+    assert_eq!(decode_session.output_bytes_used(), 0);
+
+    let mut account_session = ConversionSession::new(&policy, &limits);
+    assert!(
+        DataConverter::from("x")
+            .to_in::<AccountJsonOnly>(&mut account_session)
+            .is_ok()
+    );
+    assert_eq!(account_session.items_used(), 1);
+    assert_eq!(account_session.input_bytes_used(), 1);
+    assert_eq!(account_session.structured_nodes_used(), 2);
+    assert_eq!(account_session.structured_payload_bytes_used(), 1);
+    assert_eq!(account_session.output_bytes_used(), 0);
+
+    let mut encode_session = ConversionSession::new(&policy, &limits);
+    assert!(
+        DataConverter::from("x")
+            .to_in::<EncodeJsonOnly>(&mut encode_session)
+            .is_ok()
+    );
+    assert_eq!(encode_session.items_used(), 1);
+    assert_eq!(encode_session.input_bytes_used(), 1);
+    assert_eq!(encode_session.structured_nodes_used(), 2);
+    assert_eq!(encode_session.structured_payload_bytes_used(), 1);
+    assert_eq!(encode_session.output_bytes_used(), 3);
+}
+
 /// Public JSON decoding observes the text point limit before parsing.
 #[cfg(feature = "json")]
 #[test]
@@ -306,7 +410,11 @@ fn test_context_json_decode_accepts_text_at_byte_limit() {
         .structured_limits(StructuredConversionLimits::builder().max_text_bytes(4).build())
         .build();
     for text in ["null", "\"µ\""] {
-        assert!(DataConverter::from(text).to_with::<Value>(&policy, &limits).is_ok());
+        assert!(
+            DataConverter::from(text)
+                .to_with::<Value>(&policy, &limits)
+                .is_ok()
+        );
         assert!(
             DataConverter::from(text)
                 .to_with::<JsonRoundTrip>(&policy, &limits)
@@ -338,7 +446,11 @@ fn test_context_json_decode_text_rejection_allows_later_conversion() {
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
     assert_eq!(session.output_bytes_used(), 0);
-    assert!(DataConverter::from("0").to_in::<JsonRoundTrip>(&mut session).is_ok());
+    assert!(
+        DataConverter::from("0")
+            .to_in::<JsonRoundTrip>(&mut session)
+            .is_ok()
+    );
     assert_eq!(session.items_used(), 2);
     assert_eq!(session.input_bytes_used(), 5);
     assert_eq!(session.output_bytes_used(), 1);
