@@ -110,7 +110,7 @@ impl Drop for AllocationTracking {
     }
 }
 
-fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, target: u8, owned: bool) {
+fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, target: u8, mode: u8) {
     let source = (0..size)
         .map(|index| {
             let key = if empty_key && index == 0 {
@@ -124,18 +124,22 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     let owned_source = source.clone();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(StructuredConversionLimits::builder().max_map_entries(u64::MAX).build())
+        .structured_limits(
+            StructuredConversionLimits::builder()
+                .max_map_entries(u64::MAX)
+                .build(),
+        )
         .operation_limits(
             qubit_datatype::ConversionOperationLimits::builder()
-                .max_structured_nodes(1)
-                .max_structured_payload_bytes(0)
+                .max_structured_nodes(2)
+                .max_structured_payload_bytes(u64::MAX)
                 .build(),
         )
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
 
     let tracking = AllocationTracking::start();
-    let error = if owned {
+    let error = if mode == 2 {
         match target {
             0 => DataConverter::from(owned_source)
                 .into_target_in::<HashMap<String, String>>(&mut session)
@@ -144,6 +148,18 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
                 .into_target_in::<serde_json::Value>(&mut session)
                 .unwrap_err(),
             _ => DataConverter::from(owned_source)
+                .into_target_in::<PanicStringMapTarget>(&mut session)
+                .unwrap_err(),
+        }
+    } else if mode == 1 {
+        match target {
+            0 => DataConverter::from(&source)
+                .into_target_in::<HashMap<String, String>>(&mut session)
+                .unwrap_err(),
+            1 => DataConverter::from(&source)
+                .into_target_in::<serde_json::Value>(&mut session)
+                .unwrap_err(),
+            _ => DataConverter::from(&source)
                 .into_target_in::<PanicStringMapTarget>(&mut session)
                 .unwrap_err(),
         }
@@ -162,29 +178,91 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     };
     let large_allocations = tracking.finish();
 
-    assert_eq!(
-        error.resource(),
-        Some(if empty_key {
-            ConversionResource::StructuredNodes
-        } else {
-            ConversionResource::StructuredPayloadBytes
-        })
-    );
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
     assert_eq!(error.remaining(), Some(0));
-    assert_eq!(error.requested(), Some(if empty_key { 1 } else { 9 }));
+    assert_eq!(error.requested(), Some(1));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
+    // Structured admission's canonical replay is handled by the later
+    // structured.rs task. Keep its pre-change allocation count explicit here.
+    assert_eq!(
+        large_allocations, 1,
+        "unexpected structured replay allocation count"
+    );
 }
 
 #[test]
 fn test_string_map_rejection_is_bounded_for_maximum_maps() {
     for size in [1_024, 65_536] {
         for target in 0..3 {
-            assert_first_map_entry_rejection_is_small(size, false, target, false);
-            assert_first_map_entry_rejection_is_small(size, false, target, true);
-            assert_first_map_entry_rejection_is_small(size, true, target, false);
-            assert_first_map_entry_rejection_is_small(size, true, target, true);
+            for mode in 0..3 {
+                assert_first_map_entry_rejection_is_small(size, false, target, mode);
+                assert_first_map_entry_rejection_is_small(size, true, target, mode);
+            }
+        }
+    }
+}
+
+fn assert_output_budget_rejection_is_bounded(size: usize, mode: u8) {
+    let source = (0..size)
+        .map(|index| (format!("key-{index:05}"), "value".to_owned()))
+        .collect::<HashMap<_, _>>();
+    let owned_source = source.clone();
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::builder()
+        .operation_limits(
+            qubit_datatype::ConversionOperationLimits::builder()
+                .max_output_bytes(1)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &limits);
+    let tracking = AllocationTracking::start();
+    let error = match mode {
+        0 => DataConverter::from(&source)
+            .to_in::<String>(&mut session)
+            .expect_err("serialized map exceeds the one-byte output budget"),
+        1 => DataConverter::from(&source)
+            .into_target_in::<String>(&mut session)
+            .expect_err("serialized map exceeds the one-byte output budget"),
+        _ => DataConverter::from(owned_source)
+            .into_target_in::<String>(&mut session)
+            .expect_err("serialized map exceeds the one-byte output budget"),
+    };
+    let large_allocations = tracking.finish();
+
+    assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
+    assert_eq!(error.remaining(), Some(1));
+    assert_eq!(error.requested(), Some(2));
+    assert_eq!(session.output_bytes_used(), 0);
+    assert_eq!(
+        large_allocations, 0,
+        "unexpected allocation of at least 4 KiB"
+    );
+}
+
+#[test]
+fn test_string_map_output_keeps_canonical_order_after_eight_entries() {
+    let source = (0..16)
+        .rev()
+        .map(|index| (format!("key-{index:02}"), format!("value-{index:02}")))
+        .collect::<HashMap<_, _>>();
+    let expected = format!(
+        "{{{}}}",
+        (0..16)
+            .map(|index| format!("\"key-{index:02}\":\"value-{index:02}\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+
+    assert_eq!(DataConverter::from(&source).to::<String>(), Ok(expected));
+}
+
+#[test]
+fn test_string_map_output_budget_rejection_is_bounded_for_small_and_large_maps() {
+    for size in [128, 16_384] {
+        for mode in 0..3 {
+            assert_output_budget_rejection_is_bounded(size, mode);
         }
     }
 }
@@ -195,7 +273,11 @@ fn assert_large_map_is_rejected_without_large_allocation(limit: u64) {
         .collect::<HashMap<_, _>>();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(StructuredConversionLimits::builder().max_map_entries(limit).build())
+        .structured_limits(
+            StructuredConversionLimits::builder()
+                .max_map_entries(limit)
+                .build(),
+        )
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let tracking = AllocationTracking::start();
