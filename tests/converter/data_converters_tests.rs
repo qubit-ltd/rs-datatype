@@ -40,6 +40,73 @@ fn test_data_converters_ignore_inflated_size_hint() {
     assert_eq!(converted, vec![42]);
 }
 
+/// Verifies trusted capacity remains an allocation hint for oversized ZST sources.
+#[test]
+fn test_trusted_batch_capacity_overflow_is_a_hint() {
+    thread_local! {
+        static CONVERSIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Clone, Copy)]
+    struct CountedSource;
+
+    const SOURCE_LEN: usize = isize::MAX as usize + 1;
+    static VALUES: [CountedSource; SOURCE_LEN] = [CountedSource; SOURCE_LEN];
+
+    impl<'a> From<CountedSource> for qubit_datatype::converter::DataConverter<'a> {
+        fn from(_: CountedSource) -> Self {
+            CONVERSIONS.with(|count| {
+                let index = count.get();
+                count.set(index + 1);
+                if index == 0 {
+                    Self::from(1u8)
+                } else {
+                    Self::from("invalid")
+                }
+            })
+        }
+    }
+
+    impl<'a> From<&'a CountedSource> for qubit_datatype::converter::DataConverter<'a> {
+        fn from(_: &'a CountedSource) -> Self {
+            CONVERSIONS.with(|count| {
+                let index = count.get();
+                count.set(index + 1);
+                if index == 0 {
+                    Self::from(1u8)
+                } else {
+                    Self::from("invalid")
+                }
+            })
+        }
+    }
+
+    type BatchResult = Result<Vec<u8>, qubit_datatype::DataListConversionError>;
+    let run = |convert: &dyn Fn(&mut ConversionSession<'_>) -> BatchResult| {
+        CONVERSIONS.with(|count| count.set(0));
+        let policy = ConversionPolicy::default();
+        let limits = ConversionLimits::builder()
+            .operation_limits(
+                ConversionOperationLimits::builder()
+                    .max_items(u64::MAX)
+                    .build(),
+            )
+            .build();
+        let mut session = ConversionSession::new(&policy, &limits);
+        let error = convert(&mut session).expect_err("second source conversion must fail");
+        assert_eq!(error.source_index(), 1);
+        CONVERSIONS.with(|count| assert_eq!(count.get(), 2));
+    };
+    run(&|session| {
+        DataConverters::from(Vec::from(VALUES)).to_vec_in(session)
+    });
+
+    let values = Vec::from(VALUES);
+    assert_eq!(values.len(), SOURCE_LEN);
+    run(&|session| DataConverters::from(&values).to_vec_in(session));
+    run(&|session| DataConverters::from(values.as_slice()).to_vec_in(session));
+}
+
 /// Test batch conversion from a borrowed vector without moving the source.
 #[test]
 fn test_data_converters_from_borrowed_vec_converts_all_values() {

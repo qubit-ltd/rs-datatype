@@ -195,7 +195,12 @@ where
                 }
             };
             if index == 0 {
-                converted = Vec::with_capacity(capacity);
+                if capacity > 0
+                    && std::mem::size_of::<T>() > 0
+                    && capacity <= (64 * 1024) / std::mem::size_of::<T>()
+                {
+                    let _ = converted.try_reserve_exact(capacity);
+                }
             }
             converted.push(value);
         }
