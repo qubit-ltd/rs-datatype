@@ -16,9 +16,13 @@ use qubit_budget::json::JsonValueTransaction;
 use serde_json::Value;
 
 use super::DataConverter;
+use super::internal::CanonicalStringMapPrefix;
 #[cfg(feature = "json")]
 use super::internal::StringMapVisitor;
+use super::internal::canonical_string_map_prefix;
+#[cfg(feature = "json")]
 use super::internal::sorted_string_map_entries;
+use super::internal::sorted_string_map_entries_after;
 #[cfg(feature = "json")]
 use super::string_source::normalize;
 use crate::converter::BuiltinDataConversionTarget;
@@ -40,10 +44,10 @@ use crate::datatype::DataType;
 ///
 /// # Errors
 ///
-/// If admission fails, the canonical minimum entry is measured before the
-/// remaining entries are sorted and replayed, so first-entry rejection avoids
-/// allocation proportional to the map size. Later diagnostics use canonical
-/// key order and do not depend on the map's hasher.
+/// If admission fails, the fixed-capacity canonical prefix is replayed before
+/// any remaining keys are sorted. Early rejection therefore avoids allocation
+/// proportional to the map size. Later diagnostics use canonical key order
+/// and do not depend on the map's hasher.
 /// Failed admission does not commit the map.
 ///
 /// # Returns
@@ -58,8 +62,8 @@ pub(super) fn account_string_map_structure(
         value.len(),
         depth,
         value.iter(),
-        || value.iter().min_by(|(left, _), (right, _)| left.cmp(right)),
-        || sorted_string_map_entries(value),
+        || canonical_string_map_prefix(value.iter()),
+        |last_key| sorted_string_map_entries_after(value.iter(), last_key),
         session,
     )
 }
@@ -71,7 +75,10 @@ pub(super) fn account_string_map_structure(
 /// * `entry_count` - Number of entries used for the root object measurement.
 /// * `depth` - Nesting depth assigned to the root object.
 /// * `entries` - Entries checked first in the caller's iteration order.
-/// * `canonical_entries` - Creates the stable entry order after a failure.
+/// * `canonical_prefix` - Creates the smallest fixed-capacity canonical prefix
+///   after a failure.
+/// * `canonical_suffix` - Sorts entries that follow the prefix after the
+///   entire prefix passes admission.
 /// * `session` - Conversion session whose budget is updated transactionally.
 ///
 /// # Errors
@@ -85,8 +92,8 @@ fn account_string_map_entries<'a>(
     entry_count: usize,
     depth: usize,
     entries: impl IntoIterator<Item = (&'a String, &'a String)>,
-    canonical_first: impl FnOnce() -> Option<(&'a String, &'a String)>,
-    canonical_entries: impl FnOnce() -> Vec<(&'a String, &'a String)>,
+    canonical_prefix: impl FnOnce() -> CanonicalStringMapPrefix<'a>,
+    canonical_suffix: impl FnOnce(&str) -> Vec<(&'a String, &'a String)>,
     session: &mut ConversionSession<'_>,
 ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
     let admitted = {
@@ -111,11 +118,12 @@ fn account_string_map_entries<'a>(
         depth,
         entries: entry_count,
     })?;
-    let first = canonical_first();
-    if let Some((key, value)) = first {
-        admit_string_map_entries(&mut replay, std::iter::once((key, value)), depth)?;
-        let entries = canonical_entries();
-        admit_string_map_entries(&mut replay, entries.into_iter().filter(|(next, _)| *next != key), depth)?;
+    let prefix = canonical_prefix();
+    admit_string_map_entries(&mut replay, prefix.iter(), depth)?;
+    if prefix.is_full() && entry_count > prefix.len() {
+        let last_key = prefix.last_key().expect("a full prefix contains an entry");
+        let suffix = canonical_suffix(last_key);
+        admit_string_map_entries(&mut replay, suffix, depth)?;
     }
     replay.commit()
 }
@@ -397,6 +405,8 @@ mod tests {
     use crate::converter::ConversionPolicy;
     use crate::converter::ConversionResource;
     use crate::converter::ConversionSession;
+    use crate::converter::data_converter::internal::canonical_string_map_prefix;
+    use crate::converter::data_converter::internal::sorted_string_map_entries_after;
 
     /// Confirms caller iteration order cannot change canonical replay details.
     #[test]
@@ -422,8 +432,13 @@ mod tests {
                 entries.len(),
                 1,
                 ordered,
-                || Some((&entries[0].0, &entries[0].1)),
-                || vec![(&entries[0].0, &entries[0].1), (&entries[1].0, &entries[1].1)],
+                || canonical_string_map_prefix(entries.iter().map(|(key, value)| (key, value))),
+                |last_key| {
+                    sorted_string_map_entries_after(
+                        entries.iter().map(|(key, value)| (key, value)),
+                        last_key,
+                    )
+                },
                 &mut session,
             )
             .expect_err("the four-byte payload limit should reject the map");

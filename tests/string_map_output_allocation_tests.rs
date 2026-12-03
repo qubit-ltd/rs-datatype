@@ -183,10 +183,8 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     assert_eq!(error.requested(), Some(1));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    // Structured admission's canonical replay is handled by the later
-    // structured.rs task. Keep its pre-change allocation count explicit here.
     assert_eq!(
-        large_allocations, 1,
+        large_allocations, 0,
         "unexpected structured replay allocation count"
     );
 }
@@ -200,6 +198,43 @@ fn test_string_map_rejection_is_bounded_for_maximum_maps() {
                 assert_first_map_entry_rejection_is_small(size, true, target, mode);
             }
         }
+    }
+}
+
+#[test]
+fn test_string_map_budget_rejection_keeps_canonical_suffix_priority() {
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::builder()
+        .operation_limits(
+            qubit_datatype::ConversionOperationLimits::builder()
+                .max_structured_payload_bytes(56)
+                .build(),
+        )
+        .build();
+
+    for reverse in [false, true] {
+        let indexes = if reverse {
+            (0..10).rev().collect::<Vec<_>>()
+        } else {
+            (0..10).collect::<Vec<_>>()
+        };
+        let source = indexes
+            .into_iter()
+            .map(|index| (format!("key-{index:02}"), "v".to_owned()))
+            .collect::<HashMap<_, _>>();
+        let mut session = ConversionSession::new(&policy, &limits);
+        let error = DataConverter::from(&source)
+            .to_in::<HashMap<String, String>>(&mut session)
+            .expect_err("the ninth canonical entry exceeds the payload budget");
+
+        assert_eq!(
+            error.resource(),
+            Some(ConversionResource::StructuredPayloadBytes)
+        );
+        assert_eq!(error.requested(), Some(6));
+        assert_eq!(error.remaining(), Some(0));
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
     }
 }
 
