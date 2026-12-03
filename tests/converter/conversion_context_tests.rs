@@ -58,6 +58,23 @@ impl DataTypeOf for JsonRoundTrip {
     const DATA_TYPE: DataType = DataType::Json;
 }
 
+/// A JSON target that delegates its admitted source to `Value`.
+#[cfg(feature = "json")]
+#[derive(Debug, PartialEq)]
+struct JsonValueDelegation(Value);
+
+#[cfg(feature = "json")]
+impl DataTypeOf for JsonValueDelegation {
+    const DATA_TYPE: DataType = DataType::Json;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for JsonValueDelegation {
+    fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        input.convert::<Value>().map(Self)
+    }
+}
+
 /// A JSON target that charges the decoded value twice, encodes it, then fails.
 #[cfg(feature = "json")]
 #[derive(Debug)]
@@ -100,7 +117,9 @@ impl DataTypeOf for AccountSourceJson {
 impl DataConversionTarget for AccountSourceJson {
     fn convert(mut input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
         let value = match input.source() {
-            DataConverter::Json(value) => value.clone(),
+            DataConverter::String(text) => {
+                serde_json::from_str(text).expect("the test source contains valid JSON")
+            }
             _ => return Err(input.unsupported()),
         };
         input.account_json_value(&value)?;
@@ -231,19 +250,20 @@ fn test_json_descriptor_delegation_accounts_original_value_once() {
         let mut session = ConversionSession::new(&policy, &limits);
         if consuming {
             assert_eq!(
-                DataConverter::from(value.clone()).into_target_in::<Value>(&mut session),
-                Ok(value.clone())
+                DataConverter::from(value.clone())
+                    .into_target_in::<JsonValueDelegation>(&mut session),
+                Ok(JsonValueDelegation(value.clone()))
             );
         } else {
             assert_eq!(
-                DataConverter::from(&value).to_in::<Value>(&mut session),
-                Ok(value.clone())
+                DataConverter::from(&value).to_in::<JsonValueDelegation>(&mut session),
+                Ok(JsonValueDelegation(value.clone()))
             );
         }
         assert_eq!(session.structured_nodes_used(), 2);
-        let error = DataConverter::from(value)
+        let error = DataConverter::from("[0]")
             .to_in::<AccountSourceJson>(&mut session)
-            .expect_err("explicit re-accounting must exceed the exhausted node budget");
+            .expect_err("String input must reach explicit accounting and exhaust the node budget");
         assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
         assert_eq!(error.remaining(), Some(0));
         assert_eq!(session.structured_nodes_used(), 2);
