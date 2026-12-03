@@ -60,6 +60,18 @@ retains the already charged item and source bytes and adds no structured or
 output charges. Built-in text-to-JSON conversion continues to check normalized
 source text before decoding.
 
+The framework structurally admits materialized values for exactly three
+descriptor combinations: `Json` to `Json`, `StringMap` to `StringMap`, and
+`StringMap` to `Json`. Same-descriptor delegation of an admitted `Json` value
+therefore does not charge its original structure a second time. Custom-target
+`decode_json()` accounts decoded nodes and payload during decoding, while
+`account_json_value()` accounts the supplied materialized tree as part of that
+call. Successful operations retain their cumulative charges across a later
+target error; explicit tree accounting itself commits transactionally only on
+success. `encode_json()` commits encoded structure and actual output bytes when
+serialization succeeds. Item admission, source text bytes, structured nodes,
+structured payload, and encoded output bytes are distinct budgets.
+
 Structured depth admission is separate from the text target deserializer's
 nesting limit. With the locked `serde_json` dependency, tested nested-array
 and nested-object target shapes succeed as text at root-counted depth 128 and

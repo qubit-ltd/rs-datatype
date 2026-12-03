@@ -71,7 +71,10 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     ///
     /// An admitted conversion bound to the charged source and context.
     #[inline]
-    pub(crate) fn new(source: DataConverter<'source>, context: ConversionContext<'session, 'policy>) -> Self {
+    pub(crate) fn new(
+        source: DataConverter<'source>,
+        context: ConversionContext<'session, 'policy>,
+    ) -> Self {
         Self { source, context }
     }
 
@@ -123,6 +126,9 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     /// called. The returned [`DataConversionError`] retains the original source
     /// and active outer target types. Top-level item and input charges remain
     /// consumed; no second admission or structured-resource charge is made.
+    /// For `Json` to `Json` and `StringMap` to either `StringMap` or `Json`,
+    /// the original materialized value was structurally admitted before this
+    /// wrapper was created.
     ///
     /// # Type Parameters
     ///
@@ -154,7 +160,9 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     ///
     /// The byte limit applies to the exact input slice, including whitespace.
     /// This check does not normalize the input or admit and charge it again;
-    /// the top-level item and source bytes have already been charged.
+    /// the top-level item and source bytes have already been charged. This
+    /// helper charges the decoded structure and payload as part of decoding;
+    /// successful charges remain if later target work fails.
     /// Structural admission applies independently of the text deserializer's
     /// own nesting limit. The default depth limit of 128 rejects depth 129 as
     /// `StructuredDepth`; a larger limit such as 150 lets the decoder handle
@@ -212,10 +220,14 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     /// # Errors
     ///
     /// Returns a structured-resource error when accounting exceeds the bound
-    /// conversion limits.
+    /// conversion limits. A successful call commits the value's structure and
+    /// payload to the cumulative budget; a rejected call commits neither.
     #[cfg(feature = "json")]
     #[inline]
-    pub fn account_json_value(&mut self, value: &serde_json::Value) -> Result<(), DataConversionError> {
+    pub fn account_json_value(
+        &mut self,
+        value: &serde_json::Value,
+    ) -> Result<(), DataConversionError> {
         self.context.account_json_value(value)
     }
 
@@ -235,7 +247,9 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     ///
     /// # Errors
     ///
-    /// Returns a serialization or structured/output-resource error.
+    /// Returns a serialization or structured/output-resource error. A
+    /// successful call commits the encoded value's structure and actual output
+    /// bytes; a later target error does not undo those charges.
     #[cfg(feature = "json")]
     #[inline]
     pub fn encode_json<T>(&mut self, value: &T) -> Result<Vec<u8>, DataConversionError>
@@ -277,7 +291,9 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     ///
     /// The admitted source and its bound conversion context.
     #[inline]
-    pub(crate) fn into_parts(self) -> (DataConverter<'source>, ConversionContext<'session, 'policy>) {
+    pub(crate) fn into_parts(
+        self,
+    ) -> (DataConverter<'source>, ConversionContext<'session, 'policy>) {
         (self.source, self.context)
     }
 }

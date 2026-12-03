@@ -309,6 +309,22 @@ provides `from_type()`, `to_type()`, `source()`, JSON helpers (with `json`), and
 transactional `write_string`. The old unsafe delegation methods are no longer
 part of the API, and raw admission/accounting operations remain internal.
 
+For a materialized `Json` source targeted as `Json`, or a `StringMap` source
+targeted as `StringMap` or `Json`, the framework has already charged the
+original structure before calling the target. Delegating that same value with
+`input.convert::<Value>()` does not charge it again. By contrast,
+`decode_json()` charges the decoded structure and payload as part of decoding;
+`account_json_value()` charges a materialized value as part of that helper call.
+The accounting helper commits only on success, while successful decode charges
+remain if later target work fails. These structural node and payload budgets
+are separate from source text bytes and from the top-level item budget.
+
+`encode_json()` charges the encoded value's structure and actual UTF-8 output
+bytes only when encoding succeeds. If a custom target later returns an error,
+those successful helper charges remain in the shared session. Check the
+session's structured-node, structured-payload, and output-byte counters when
+diagnosing a limit failure.
+
 Delegation is limited to a target whose `DataType` matches the outer target bound
 to this context. A different descriptor is rejected with `Unsupported` before
 the delegated target runs; the error retains the original source and the outer
