@@ -980,6 +980,33 @@ fn test_number_ref_comparison_decimal_sign_and_zero_fast_paths_preserve_semantic
     );
 }
 
+/// Keeps successful finite approximate projection distinct from exact comparison.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_projection_remains_approximate() {
+    let decimal = BigDecimal::from(9_007_199_254_740_993_i64);
+    let float = 9_007_199_254_740_992_f64;
+    let decimal_ref = NumberRef::from(&decimal);
+    let float_ref = NumberRef::from(float);
+
+    assert_eq!(
+        compare_numbers(decimal_ref, float_ref, NumericComparisonPolicy::Exact),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        compare_numbers(float_ref, decimal_ref, NumericComparisonPolicy::Exact),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        compare_numbers(decimal_ref, float_ref, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(
+        compare_numbers(float_ref, decimal_ref, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+}
+
 /// Covers exact and approximate arbitrary-precision comparisons.
 #[cfg(all(feature = "big-integer", feature = "big-decimal"))]
 #[test]

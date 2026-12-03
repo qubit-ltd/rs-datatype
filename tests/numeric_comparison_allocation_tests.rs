@@ -293,7 +293,7 @@ fn test_big_decimal_zero_and_opposite_sign_comparisons_do_not_allocate() {
 #[cfg(all(feature = "big-decimal", feature = "big-integer"))]
 #[test]
 fn test_big_decimal_mixed_same_sign_comparisons_avoid_large_coefficient_copies() {
-    let coefficient = (BigInt::from(1_u8) << 1_048_576_usize) + BigInt::from(123_u8);
+    let coefficient = BigInt::from(1_u8) << 1_048_576_usize;
     let positive_decimal = BigDecimal::new(coefficient.clone(), 0);
     let negative_decimal = BigDecimal::new(-&coefficient, 0);
     let positive_big_integer = coefficient.clone();
@@ -394,12 +394,19 @@ fn test_big_decimal_mixed_same_sign_comparisons_avoid_large_coefficient_copies()
     .into_iter()
     .enumerate()
     {
-        let (actual, allocations, large_allocations) = count_allocation_details(|| {
-            std::hint::black_box(decimal).compare(std::hint::black_box(other), NumericComparisonPolicy::Exact)
-        });
-        assert_eq!(actual, Some(expected));
-        eprintln!("case {case_index}: {allocations} allocation(s), {large_allocations} large allocation(s)");
-        assert_eq!(large_allocations, 0, "case {case_index} allocated large buffers");
+        for policy in [NumericComparisonPolicy::Exact, NumericComparisonPolicy::Approximate] {
+            let (actual, allocations, large_allocations) = count_allocation_details(|| {
+                std::hint::black_box(decimal).compare(std::hint::black_box(other), policy)
+            });
+            eprintln!(
+                "case {case_index}, {policy:?}: {allocations} allocation(s), {large_allocations} large allocation(s)"
+            );
+            assert_eq!(actual, Some(expected), "case {case_index}, {policy:?}");
+            assert_eq!(
+                large_allocations, 0,
+                "case {case_index}, {policy:?} allocated large buffers"
+            );
+        }
     }
 }
 
