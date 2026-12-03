@@ -85,7 +85,7 @@ session 来绕过累计限制。
 `DataType::as_str` 和 `DataType::category`。
 
 转换路径拓扑只保留一份内部规范矩阵。公开的 `ConversionCapabilities` 门面先依据当前
-Cargo features 过滤来源和目标的可用性，再查询该矩阵。这样既保留公开的 feature 能力发现，又避免文档、能力查询与转换器分派关系各自演化出并行策略表。该矩阵只描述内置目标；自定义 `DataConversionTarget` 可以支持其他组合。会话准入（包括条目预算）先于分派；内置 `Unset` 来源则在分派前返回 `Missing`。
+Cargo features 过滤来源和目标的可用性，再查询该矩阵。这样既保留公开的 feature 能力发现，又避免文档、能力查询与转换器分派关系各自演化出并行策略表。该矩阵只描述内置目标；自定义 `DataConversionTarget` 可以支持其他组合。会话先准入条目，再分派目标。内置适配器对 `Unset` 来源跳过矩阵检查并返回 `Missing`；其他不受支持的内置组合返回 `Unsupported`。
 
 ## 时间文本契约与迁移
 

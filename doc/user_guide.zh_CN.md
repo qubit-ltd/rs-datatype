@@ -560,7 +560,7 @@ Unicode 字符计数，`Deserialize` 的列按 UTF-8 字节计数。并非每种
 
 | 现象 | 先检查什么 | 处理方式 |
 | --- | --- | --- |
-| `Unsupported` | 能力矩阵只覆盖内置目标；检查 feature 与来源/目标组合。会话条目准入先于分派，而内置 `Unset` 会先返回 `Missing`。 | 启用 `converter` 和匹配的富类型 feature，选择内置支持的目标，或实现自定义 `DataConversionTarget` 扩展组合。 |
+| `Unsupported` | 能力矩阵只覆盖内置目标；检查 feature 与来源/目标组合。会话先准入条目，再分派目标；内置适配器对 `Unset` 跳过矩阵检查并返回 `Missing`。 | 启用 `converter` 和匹配的富类型 feature，选择内置支持的目标，或实现自定义 `DataConversionTarget` 扩展组合。 |
 | `" 42 "` 返回 `InvalidValue` | 严格策略不会 trim | 只有确实希望忽略空白时才显式使用 `ConversionPolicy::env_friendly()`。 |
 | `"3.9"` 不能转整数 | 严格数值规则会保留精度 | 保持拒绝，或明确选择 `ConversionPolicy::lossy()`。 |
 | `LimitExceeded` | 单值限制与会话限制 | 先确认输入可信，再有针对性地提高对应限制。 |

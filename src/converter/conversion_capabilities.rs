@@ -15,7 +15,8 @@ use crate::DataType;
 /// This matrix covers built-in targets only; custom
 /// [`DataConversionTarget`](crate::DataConversionTarget) implementations may
 /// accept additional source/target pairs. Session item admission happens before
-/// dispatch, while a built-in `Unset` source returns `Missing` before dispatch.
+/// target dispatch. Built-in adapters skip the matrix check for an `Unset`
+/// source and return `Missing`.
 ///
 /// Capability checks describe whether an implementation path exists. They do
 /// not guarantee that a concrete value satisfies the active conversion policy
@@ -32,14 +33,14 @@ use crate::DataType;
 /// assert!(!capabilities.supports(DataType::StringMap, DataType::Bool));
 /// ```
 ///
-/// A missing built-in source and an exhausted item budget are rejected before
-/// normal built-in dispatch. Custom targets can support additional pairs:
+/// Session admission precedes the built-in missing-value result for `Unset`.
+/// Custom targets can support additional pairs:
 ///
 /// ```
 /// use qubit_datatype::{
 ///     ConversionCapabilities, ConversionLimits, ConversionOperationLimits,
-///     DataConversionErrorKind, DataConversionTarget, DataConverter, DataType,
-///     DataTypeOf,
+///     ConversionPolicy, ConversionSession, DataConversionErrorKind,
+///     DataConversionTarget, DataConverter, DataType, DataTypeOf,
 /// };
 ///
 /// struct CustomBool;
@@ -59,13 +60,34 @@ use crate::DataType;
 /// assert_eq!(DataConverter::from('x').to::<bool>().unwrap_err().kind(),
 ///     DataConversionErrorKind::Unsupported);
 /// assert!(DataConverter::from('x').to::<CustomBool>().is_ok());
-/// assert_eq!(DataConverter::Unset(DataType::Char).to::<bool>().unwrap_err().kind(),
+/// let unset = DataConverter::Unset(DataType::Bool);
+/// assert_eq!(unset.to::<bool>().unwrap_err().kind(),
 ///     DataConversionErrorKind::Missing);
-/// let limits = ConversionLimits::builder()
+/// let zero_items = ConversionLimits::builder()
 ///     .operation_limits(ConversionOperationLimits::builder().max_items(0).build())
 ///     .build();
-/// assert_eq!(DataConverter::from('x').to_with::<bool>(&Default::default(), &limits)
-///     .unwrap_err().kind(), DataConversionErrorKind::LimitExceeded);
+/// let policy = ConversionPolicy::default();
+/// let mut borrowed_session = ConversionSession::new(&policy, &zero_items);
+/// assert_eq!(unset.to_in::<bool>(&mut borrowed_session).unwrap_err().kind(),
+///     DataConversionErrorKind::LimitExceeded);
+/// assert_eq!(borrowed_session.items_used(), 0);
+/// let mut consumed_session = ConversionSession::new(&policy, &zero_items);
+/// assert_eq!(DataConverter::Unset(DataType::Bool)
+///     .into_target_in::<bool>(&mut consumed_session).unwrap_err().kind(),
+///     DataConversionErrorKind::LimitExceeded);
+/// assert_eq!(consumed_session.items_used(), 0);
+/// let one_item = ConversionLimits::builder()
+///     .operation_limits(ConversionOperationLimits::builder().max_items(1).build())
+///     .build();
+/// let mut borrowed_session = ConversionSession::new(&policy, &one_item);
+/// assert_eq!(unset.to_in::<bool>(&mut borrowed_session).unwrap_err().kind(),
+///     DataConversionErrorKind::Missing);
+/// assert_eq!(borrowed_session.items_used(), 1);
+/// let mut consumed_session = ConversionSession::new(&policy, &one_item);
+/// assert_eq!(DataConverter::Unset(DataType::Bool)
+///     .into_target_in::<bool>(&mut consumed_session).unwrap_err().kind(),
+///     DataConversionErrorKind::Missing);
+/// assert_eq!(consumed_session.items_used(), 1);
 /// ```
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
