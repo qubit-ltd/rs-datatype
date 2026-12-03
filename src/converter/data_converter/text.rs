@@ -544,6 +544,9 @@ fn parse_datetime(value: &str) -> Option<PrimitiveDateTime> {
     Some(PrimitiveDateTime::new(parse_date(date)?, parse_time(time)?))
 }
 
+#[cfg(feature = "time")]
+const MAX_INSTANT_TEXT_BYTES: usize = 35;
+
 /// Parses an RFC 3339 instant while enforcing the crate's canonical text
 /// contract.
 ///
@@ -568,7 +571,7 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
     let invalid_syntax = || InvalidValueReason::InvalidSyntax {
         expected: "RFC 3339 timestamp with offset and at most nine fractional digits",
     };
-    if !(20..=35).contains(&bytes.len())
+    if !(20..=MAX_INSTANT_TEXT_BYTES).contains(&bytes.len())
         || !bytes.is_ascii()
         || !bytes[..4].iter().all(u8::is_ascii_digit)
         || bytes[4] != b'-'
@@ -611,13 +614,18 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
         return Err(invalid_syntax());
     }
 
-    let mut canonical = bytes.to_vec();
-    canonical[10] = b'T';
-    if canonical.last() == Some(&b'z') {
-        *canonical.last_mut().expect("non-empty timestamp") = b'Z';
-    }
-    let canonical = String::from_utf8(canonical).expect("timestamp shape is ASCII");
-    let parsed = time::OffsetDateTime::parse(&canonical, &Rfc3339).map_err(|_| invalid_syntax())?;
+    let mut buffer = [0_u8; MAX_INSTANT_TEXT_BYTES];
+    let canonical = if bytes[10] == b'T' && bytes.last() != Some(&b'z') {
+        value
+    } else {
+        buffer[..bytes.len()].copy_from_slice(bytes);
+        buffer[10] = b'T';
+        if buffer[bytes.len() - 1] == b'z' {
+            buffer[bytes.len() - 1] = b'Z';
+        }
+        std::str::from_utf8(&buffer[..bytes.len()]).expect("timestamp shape is ASCII")
+    };
+    let parsed = time::OffsetDateTime::parse(canonical, &Rfc3339).map_err(|_| invalid_syntax())?;
     let utc = parsed.checked_to_utc().ok_or(InvalidValueReason::OutOfRange)?;
     if !(0..=9_999).contains(&utc.year()) {
         return Err(InvalidValueReason::OutOfRange);

@@ -37,6 +37,8 @@ use qubit_datatype::converter::CollectionConversionLimits;
 use qubit_datatype::converter::CollectionConversionPolicy;
 #[cfg(feature = "url")]
 use url::Url;
+#[cfg(feature = "time")]
+use time::UtcDateTime;
 
 /// Delegates allocation to the system while measuring only the current test
 /// thread.
@@ -226,6 +228,51 @@ fn test_borrowed_string_rejection_does_not_copy_payload() {
         assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
         assert_eq!(session.output_bytes_used(), 0);
         assert!(maximum < 4096, "rejected String allocated {maximum} bytes");
+    }
+}
+
+/// Parsing supported Instant spellings must not allocate a canonical buffer.
+#[cfg(feature = "time")]
+#[test]
+fn test_instant_parse_does_not_allocate() {
+    use time::format_description::well_known::Rfc3339;
+
+    let cases = [
+        ("2026-12-03T10:15:30Z", "2026-12-03T10:15:30Z"),
+        ("2026-12-03t10:15:30z", "2026-12-03T10:15:30Z"),
+        (
+            "2026-12-03 10:15:30.123456789-00:30",
+            "2026-12-03T10:45:30.123456789Z",
+        ),
+        (
+            "2026-12-03T10:15:30.123456789+00:30",
+            "2026-12-03T09:45:30.123456789Z",
+        ),
+    ];
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::default();
+
+    for (text, expected_text) in cases {
+        let expected = UtcDateTime::parse(expected_text, &Rfc3339).expect("valid UTC expectation");
+        let warmup = DataConverter::from(text)
+            .to::<UtcDateTime>()
+            .expect("valid Instant text");
+        assert_eq!(warmup, expected);
+
+        for consume in [false, true] {
+            let mut session = ConversionSession::new(&policy, &limits);
+            let source = DataConverter::from(text);
+            let (result, maximum) = measure(|| {
+                if consume {
+                    source.into_target_in::<UtcDateTime>(&mut session)
+                } else {
+                    source.to_in::<UtcDateTime>(&mut session)
+                }
+            });
+            assert_eq!(result.expect("valid Instant conversion"), expected);
+            assert_eq!(maximum, 0, "{text} requested {maximum} bytes");
+            assert_eq!(session.items_used(), 1);
+        }
     }
 }
 
