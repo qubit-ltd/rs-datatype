@@ -31,15 +31,14 @@ fn test_conversion_limits_aggregate_exact_limit_groups() {
     assert_eq!(limits.structured().max_depth(), 19);
     assert_eq!(limits.operation().max_items(), 23);
     let value = serde_json::to_value(&limits).expect("aggregate limits should serialize");
-    assert_eq!(
-        value
-            .as_object()
-            .expect("limits wire should be an object")
-            .keys()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        ["numeric", "collection", "duration", "structured", "operation"]
-    );
+    let mut keys = value
+        .as_object()
+        .expect("limits wire should be an object")
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(keys, ["collection", "duration", "numeric", "operation", "structured"]);
 }
 
 #[test]

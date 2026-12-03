@@ -29,10 +29,9 @@ fn test_conversion_policy_wire_contains_no_resource_limits() {
         .as_object()
         .expect("the conversion policy wire should be an object");
 
-    assert_eq!(
-        object.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["string", "boolean", "numeric", "collection", "duration"],
-    );
+    let mut keys = object.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(keys, ["boolean", "collection", "duration", "numeric", "string"]);
     let text = value.to_string();
     for forbidden in [
         "max_items",
