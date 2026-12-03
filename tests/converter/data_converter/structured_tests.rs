@@ -439,6 +439,12 @@ fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
         .expect_err("the locked JSON text deserializer rejects this nesting depth");
     assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
     assert_eq!(error.resource(), None);
+    let object_text_129 = object_text_at_depth(129);
+    let object_error = DataConverter::from(object_text_129.as_str())
+        .to_with::<serde_json::Value>(&policy, &limits)
+        .expect_err("the locked JSON text deserializer rejects this object nesting depth");
+    assert_eq!(object_error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(object_error.resource(), None);
     let custom_error = DataConverter::from(text_129.as_str())
         .to_with::<DecodeJsonTarget>(&policy, &limits)
         .expect_err("custom decode_json uses the same locked text deserializer");
