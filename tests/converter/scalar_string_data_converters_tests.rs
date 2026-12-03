@@ -9,10 +9,13 @@
 //!
 //! Tests for scalar string collection conversion behavior.
 
+use qubit_datatype::AdmittedConversion;
 use qubit_datatype::ConversionOperationLimits;
 use qubit_datatype::ConversionResource;
 use qubit_datatype::ConversionSession;
+use qubit_datatype::DataConversionTarget;
 use qubit_datatype::DataType;
+use qubit_datatype::DataTypeOf;
 use qubit_datatype::converter::BlankStringPolicy;
 use qubit_datatype::converter::CollectionConversionLimits;
 use qubit_datatype::converter::CollectionConversionPolicy;
@@ -187,6 +190,113 @@ fn test_scalar_string_data_converters_to_vec_with_rejects_empty_item() {
     assert_eq!(
         error.conversion_error(),
         &DataConversionError::invalid(DataType::String, DataType::UInt16, InvalidValueReason::BlankRejected,),
+    );
+}
+
+/// Verifies scalar batch failures stop conversion and drop the successful prefix.
+#[test]
+fn test_scalar_batch_stops_and_drops_successful_prefix() {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CONVERSIONS: Cell<usize> = const { Cell::new(0) };
+        static DROPS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Debug)]
+    struct Counted;
+
+    impl DataTypeOf for Counted {
+        const DATA_TYPE: DataType = DataType::UInt16;
+    }
+
+    impl DataConversionTarget for Counted {
+        fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+            let value = input.convert::<u16>()?;
+            CONVERSIONS.with(|count| count.set(count.get() + 1));
+            if value == 2 {
+                return Err(DataConversionError::invalid(
+                    DataType::String,
+                    DataType::UInt16,
+                    InvalidValueReason::OutOfRange,
+                ));
+            }
+            Ok(Self)
+        }
+    }
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            DROPS.with(|count| count.set(count.get() + 1));
+        }
+    }
+
+    let policy = ConversionPolicy::builder()
+        .collection_policy(
+            CollectionConversionPolicy::builder()
+                .split_scalar_strings(true)
+                .empty_item_policy(EmptyItemPolicy::Reject)
+                .build(),
+        )
+        .build();
+    let limits = ConversionLimits::builder()
+        .collection_limits(CollectionConversionLimits::builder().max_items(3).build())
+        .build();
+
+    CONVERSIONS.with(|count| count.set(0));
+    DROPS.with(|count| count.set(0));
+    let mut split_session = ConversionSession::new(&policy, &limits);
+    let split_error = ScalarStringDataConverters::from("1,,3")
+        .to_vec_in::<Counted>(&mut split_session)
+        .expect_err("empty second item should stop scalar conversion");
+    assert_eq!(split_error.source_index(), 1);
+    assert_eq!(
+        CONVERSIONS.with(Cell::get),
+        1,
+        "empty items are not converted"
+    );
+    assert_eq!(
+        DROPS.with(Cell::get),
+        1,
+        "successful prefix must be dropped once"
+    );
+    assert_eq!(
+        split_session.items_used(),
+        1,
+        "split failure is not admitted"
+    );
+    assert_eq!(
+        split_session.input_bytes_used(),
+        4,
+        "whole scalar source is charged once"
+    );
+
+    CONVERSIONS.with(|count| count.set(0));
+    DROPS.with(|count| count.set(0));
+    let mut conversion_session = ConversionSession::new(&policy, &limits);
+    let conversion_error = ScalarStringDataConverters::from("1,2,3")
+        .to_vec_in::<Counted>(&mut conversion_session)
+        .expect_err("custom target should reject the second item");
+    assert_eq!(conversion_error.source_index(), 1);
+    assert_eq!(
+        CONVERSIONS.with(Cell::get),
+        2,
+        "tail item must remain unconverted"
+    );
+    assert_eq!(
+        DROPS.with(Cell::get),
+        1,
+        "successful prefix must be dropped once"
+    );
+    assert_eq!(
+        conversion_session.items_used(),
+        2,
+        "conversion failure item was admitted"
+    );
+    assert_eq!(
+        conversion_session.input_bytes_used(),
+        5,
+        "whole scalar source is charged once"
     );
 }
 
