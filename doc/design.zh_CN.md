@@ -45,9 +45,18 @@ JSON 编码器，保持规范键顺序和原有预算行为。
 规范化后的来源文本。
 
 结构深度准入与文本目标反序列化器的嵌套限制彼此独立。针对锁定的 `serde_json` 依赖，测试中的
-嵌套数组和嵌套对象目标形状在根计为 1 的深度 128 作为文本输入时成功，在深度 129 时报告
-反序列化错误。已物化值由结构准入控制；当 `max_depth = 150` 时，深度 151 会报告
-`StructuredDepth`。这些文本深度数字只是在锁定依赖和目标形状上的观测，不是 `serde_json` 的
+嵌套数组和嵌套对象目标形状在根计为 1 的深度 128 作为文本输入时成功；如果结构准入允许继续，
+深度 129 会报告反序列化错误。默认 `max_depth` 为 128，因此深度 129 会先报告 `StructuredDepth`。
+若要观察文本反序列化器的边界，可先将上限配置为 150：
+
+```rust
+let limits = ConversionLimits::builder()
+    .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+    .build();
+```
+
+此时深度 129 的已物化值可通过结构准入，文本解码则会报告反序列化错误；深度 151 仍会报告
+`StructuredDepth`。这些文本深度数字只是在锁定依赖和测试形状上的观测，不是 `serde_json` 的
 通用保证。自定义目标调用 `AdmittedConversion::decode_json()` 时遵循相同的文本反序列化边界。
 
 `structured.rs` 中内置的 `serde_json::Value` 路径将文本物化委托给 `serde_json`，因此重复对象键

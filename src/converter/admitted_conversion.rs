@@ -156,10 +156,12 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     /// This check does not normalize the input or admit and charge it again;
     /// the top-level item and source bytes have already been charged.
     /// Structural admission applies independently of the text deserializer's
-    /// own nesting limit. With the locked `serde_json` dependency and tested
-    /// nested-array target shape, text decoding succeeds at root-counted depth
-    /// 128 and returns a deserialization error at 129. This observed boundary
-    /// is dependency- and target-shape-specific, not a universal guarantee.
+    /// own nesting limit. The default depth limit of 128 rejects depth 129 as
+    /// `StructuredDepth`; a larger limit such as 150 lets the decoder handle
+    /// it. With the locked `serde_json` dependency, tested nested-array and
+    /// nested-object target shapes decode at root-counted depth 128 and return
+    /// a deserialization error at 129. This observed boundary is specific to
+    /// that dependency and those target shapes, not a universal guarantee.
     ///
     /// # Type Parameters
     ///
