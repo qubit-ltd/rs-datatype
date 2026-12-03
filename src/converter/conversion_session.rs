@@ -449,20 +449,25 @@ impl<'a> ConversionSession<'a> {
     /// Accounts an already materialized JSON value through rs-budget's
     /// canonical iterative traversal.
     ///
+    /// Structured measurements are staged transactionally. If traversal
+    /// fails, the failed value's staged node and payload charges are discarded;
+    /// earlier committed charges and any top-level item or input charges stay
+    /// in the session.
+    ///
     /// # Parameters
     ///
     /// * `from` - Source datatype used to identify accounting errors.
     /// * `to` - Target datatype used to identify accounting errors.
     /// * `value` - Materialized JSON value to account.
     ///
-    /// # Returns
-    ///
-    /// Success after the complete JSON value is committed to the shared budget.
-    ///
     /// # Errors
     ///
     /// Returns a measured-limit conversion error when accounting the value
     /// exceeds the shared structured budget.
+    ///
+    /// # Returns
+    ///
+    /// Success after the complete JSON value is committed to the shared budget.
     #[cfg(feature = "json")]
     pub(crate) fn account_json_value(
         &mut self,

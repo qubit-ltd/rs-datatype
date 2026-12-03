@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use qubit_budget::MeasuredBudgetError;
 use qubit_budget::json::JsonMeasurement;
+use qubit_budget::json::JsonValueTransaction;
 #[cfg(feature = "json")]
 use serde_json::Value;
 
@@ -38,32 +39,134 @@ use crate::datatype::DataType;
 /// * `depth` - Nesting depth of the map in the structured value.
 /// * `session` - Conversion session whose budget is updated transactionally.
 ///
+/// # Errors
+///
+/// If admission fails, entries are replayed in canonical key order so the
+/// reported resource and measurement do not depend on the map's hasher.
+/// Failed admission does not commit the map.
+///
 /// # Returns
 ///
 /// `Ok(())` after all map entries are admitted and committed.
-///
-/// # Errors
-///
-/// Returns the first budget error; failed admission does not commit the map.
 pub(super) fn account_string_map_structure(
     value: &HashMap<String, String>,
     depth: usize,
     session: &mut ConversionSession<'_>,
 ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
+    account_string_map_entries(
+        value.len(),
+        depth,
+        value.iter(),
+        || sorted_string_map_entries(value),
+        session,
+    )
+}
+
+/// Accounts a string map from one iterator, replaying failures canonically.
+fn account_string_map_entries<'a>(
+    entry_count: usize,
+    depth: usize,
+    entries: impl IntoIterator<Item = (&'a String, &'a String)>,
+    canonical_entries: impl FnOnce() -> Vec<(&'a String, &'a String)>,
+    session: &mut ConversionSession<'_>,
+) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
     let mut transaction = session.structured_transaction();
     transaction.try_admit(JsonMeasurement::Object {
         depth,
-        entries: value.len(),
+        entries: entry_count,
     })?;
+    match admit_string_map_entries(&mut transaction, entries, depth) {
+        Ok(()) => transaction.commit(),
+        Err(_) => {
+            drop(transaction);
+
+            let mut replay = session.structured_transaction();
+            replay.try_admit(JsonMeasurement::Object {
+                depth,
+                entries: entry_count,
+            })?;
+            admit_string_map_entries(&mut replay, canonical_entries(), depth)?;
+            replay.commit()
+        }
+    }
+}
+
+/// Stages each map key and value using the same structured measurement rules.
+fn admit_string_map_entries<'a>(
+    transaction: &mut JsonValueTransaction<'_, ConversionResource, u64>,
+    entries: impl IntoIterator<Item = (&'a String, &'a String)>,
+    depth: usize,
+) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
     let value_depth = depth.saturating_add(1);
-    for (key, value) in value {
+    for (key, value) in entries {
         transaction.try_admit(JsonMeasurement::Key { bytes: key.len() })?;
         transaction.try_admit(JsonMeasurement::String {
             depth: value_depth,
             bytes: value.len(),
         })?;
     }
-    transaction.commit()
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::account_string_map_entries;
+    use crate::converter::ConversionLimits;
+    use crate::converter::ConversionOperationLimits;
+    use crate::converter::ConversionPolicy;
+    use crate::converter::ConversionResource;
+    use crate::converter::ConversionSession;
+
+    /// Confirms caller iteration order cannot change canonical replay details.
+    #[test]
+    fn test_string_map_budget_error_is_order_independent_for_ordered_iterators() {
+        let entries = [
+            (String::from("a"), String::from("short")),
+            (String::from("bbb"), String::from("longer")),
+        ];
+        let forward = entries.iter().map(|(key, value)| (key, value)).collect::<Vec<_>>();
+        let reverse = forward.iter().rev().copied().collect::<Vec<_>>();
+        let limits = ConversionLimits::builder()
+            .operation_limits(
+                ConversionOperationLimits::builder()
+                    .max_structured_payload_bytes(4)
+                    .build(),
+            )
+            .build();
+        let policy = ConversionPolicy::default();
+
+        let measure = |ordered: Vec<(&String, &String)>| {
+            let mut session = ConversionSession::new(&policy, &limits);
+            let error = account_string_map_entries(
+                entries.len(),
+                1,
+                ordered,
+                || vec![(&entries[0].0, &entries[0].1), (&entries[1].0, &entries[1].1)],
+                &mut session,
+            )
+            .expect_err("the four-byte payload limit should reject the map");
+
+            assert_eq!(session.structured_nodes_used(), 0);
+            assert_eq!(session.structured_payload_bytes_used(), 0);
+            (
+                *error.resource(),
+                error.budget_error().expect("budget error").configured_limit(),
+                error.budget_error().expect("budget error").requested(),
+                error.budget_error().expect("budget error").remaining(),
+            )
+        };
+
+        let forward_error = measure(forward);
+        let reverse_error = measure(reverse);
+        let expected = (
+            ConversionResource::StructuredPayloadBytes,
+            4,
+            Some(5),
+            Some(3),
+        );
+        assert_eq!(forward_error, expected);
+        assert_eq!(reverse_error, expected);
+    }
 }
 
 /// Accounts a materialized JSON value through rs-budget's canonical traversal.

@@ -17,6 +17,8 @@ use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
 #[cfg(feature = "json")]
 use qubit_budget::json::JsonMeasurement;
+#[cfg(feature = "json")]
+use qubit_datatype::AdmittedConversion;
 #[cfg(any(feature = "json", feature = "url"))]
 use qubit_datatype::ConversionLimits;
 #[cfg(feature = "json")]
@@ -28,10 +30,14 @@ use qubit_datatype::ConversionResource;
 #[cfg(feature = "json")]
 use qubit_datatype::ConversionSession;
 use qubit_datatype::DataConversionError;
+#[cfg(feature = "json")]
+use qubit_datatype::DataConversionTarget;
 use qubit_datatype::DataConverter;
 #[cfg(feature = "json")]
 use qubit_datatype::DataFormat;
 use qubit_datatype::DataType;
+#[cfg(feature = "json")]
+use qubit_datatype::DataTypeOf;
 use qubit_datatype::InvalidValueReason;
 #[cfg(any(feature = "json", feature = "url"))]
 use qubit_datatype::StructuredConversionLimits;
@@ -47,6 +53,22 @@ use time::Time;
 use time::UtcDateTime;
 #[cfg(feature = "url")]
 use url::Url;
+
+#[cfg(feature = "json")]
+#[derive(Debug, PartialEq, Eq)]
+struct StringMapTarget(HashMap<String, String>);
+
+#[cfg(feature = "json")]
+impl DataTypeOf for StringMapTarget {
+    const DATA_TYPE: DataType = DataType::StringMap;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for StringMapTarget {
+    fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        input.convert::<HashMap<String, String>>().map(Self)
+    }
+}
 
 /// Assert an invalid-syntax error with exact source and target types.
 fn assert_invalid_syntax<T>(result: Result<T, DataConversionError>, to: DataType, expected: &'static str) {
@@ -336,6 +358,160 @@ fn test_data_converter_string_map_limit_accepts_empty_and_exact_boundary() {
             .expect("map exactly at the entry limit should serialize"),
         r#"{"a":"1","b":"2"}"#,
     );
+}
+
+/// Confirms failed map measurement replays keys canonically and rolls back.
+#[cfg(feature = "json")]
+#[test]
+fn test_string_map_budget_error_is_order_independent() {
+    let source = HashMap::from([
+        ("bbb".to_owned(), "longer".to_owned()),
+        ("a".to_owned(), "short".to_owned()),
+    ]);
+    let policy = ConversionPolicy::default();
+
+    let check_failure = |limits: ConversionLimits, expected: ConversionResource, limit: u64| {
+        let mut session = ConversionSession::new(&policy, &limits);
+        let error = DataConverter::from(&source)
+            .to_in::<HashMap<String, String>>(&mut session)
+            .expect_err("the map should exceed the selected structural budget");
+        assert_eq!(error.resource(), Some(expected));
+        assert_eq!(error.configured_limit(), Some(limit));
+        assert_eq!(error.observed_lower_bound(), None);
+        assert_eq!(error.requested(), Some(5));
+        assert_eq!(error.remaining(), Some(3));
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
+        assert_eq!(session.items_used(), 1);
+    };
+
+    let node_and_payload_limits = ConversionLimits::builder()
+        .structured_limits(
+            StructuredConversionLimits::builder()
+                .max_text_bytes(4)
+                .build(),
+        )
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_structured_nodes(1)
+                .max_structured_payload_bytes(4)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &node_and_payload_limits);
+    let error = DataConverter::from(&source)
+        .to_in::<HashMap<String, String>>(&mut session)
+        .expect_err("both the node and payload budgets reject the first sorted value");
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
+    assert_eq!(error.configured_limit(), Some(1));
+    assert_eq!(error.observed_lower_bound(), None);
+    assert_eq!(error.requested(), Some(1));
+    assert_eq!(error.remaining(), Some(0));
+    assert_eq!(session.structured_nodes_used(), 0);
+    assert_eq!(session.structured_payload_bytes_used(), 0);
+
+    check_failure(
+        ConversionLimits::builder()
+            .operation_limits(
+                ConversionOperationLimits::builder()
+                    .max_structured_payload_bytes(4)
+                    .build(),
+            )
+            .build(),
+        ConversionResource::StructuredPayloadBytes,
+        4,
+    );
+
+    let limits = ConversionLimits::builder()
+        .structured_limits(
+            StructuredConversionLimits::builder()
+                .max_text_bytes(15)
+                .build(),
+        )
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_structured_nodes(3)
+                .max_structured_payload_bytes(15)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &limits);
+    let converted = DataConverter::from(&source)
+        .to_in::<HashMap<String, String>>(&mut session)
+        .expect("exact node and payload budgets should accept the map");
+    assert_eq!(converted, source);
+    assert_eq!(session.structured_nodes_used(), 3);
+    assert_eq!(session.structured_payload_bytes_used(), 15);
+
+    let limited = ConversionLimits::builder()
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_structured_payload_bytes(4)
+                .build(),
+        )
+        .build();
+    for target in [0, 1, 2, 3] {
+        let mut session = ConversionSession::new(&policy, &limited);
+        let result = match target {
+            0 => DataConverter::from(&source)
+                .to_in::<HashMap<String, String>>(&mut session)
+                .map(|_| ()),
+            1 => DataConverter::from(source.clone())
+                .into_target_in::<HashMap<String, String>>(&mut session)
+                .map(|_| ()),
+            2 => DataConverter::from(&source)
+                .to_in::<serde_json::Value>(&mut session)
+                .map(|_| ()),
+            _ => DataConverter::from(&source)
+                .to_in::<StringMapTarget>(&mut session)
+                .map(|_| ()),
+        };
+        let error = result.expect_err(&format!(
+            "StringMap API {target} must use shared structure admission"
+        ));
+        assert_eq!(
+            error.resource(),
+            Some(ConversionResource::StructuredPayloadBytes)
+        );
+        assert_eq!(error.configured_limit(), Some(4));
+        assert_eq!(error.observed_lower_bound(), None);
+        assert_eq!(error.requested(), Some(5));
+        assert_eq!(error.remaining(), Some(3));
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
+        assert_eq!(session.items_used(), 1);
+    }
+
+    let text = r#"{"a":"short","bbb":"longer"}"#;
+    let limits = ConversionLimits::builder()
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_structured_payload_bytes(4)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &limits);
+    let error = DataConverter::from(text)
+        .to_in::<HashMap<String, String>>(&mut session)
+        .expect_err("parsed map exceeds the payload limit");
+    assert_eq!(
+        error.resource(),
+        Some(ConversionResource::StructuredPayloadBytes)
+    );
+    assert_eq!(error.configured_limit(), Some(4));
+    assert_eq!(error.observed_lower_bound(), None);
+    assert_eq!(error.requested(), Some(5));
+    assert_eq!(error.remaining(), Some(3));
+    assert_eq!(session.input_bytes_used(), text.len() as u64);
+    assert_eq!(session.items_used(), 1);
+    assert_eq!(session.structured_nodes_used(), 0);
+    assert_eq!(session.structured_payload_bytes_used(), 0);
+    assert_eq!(
+        DataConverter::from("ok").to_in::<String>(&mut session),
+        Ok("ok".to_owned()),
+    );
+    assert_eq!(session.items_used(), 2);
+    assert_eq!(session.structured_nodes_used(), 0);
 }
 
 /// Verifies a known over-limit map keeps cumulative usage and source context.
