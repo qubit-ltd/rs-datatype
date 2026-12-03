@@ -19,7 +19,6 @@ use qubit_datatype::ConversionPolicy;
 use qubit_datatype::ConversionResource;
 use qubit_datatype::ConversionSession;
 use qubit_datatype::DataConverter;
-use qubit_datatype::StructuredConversionLimits;
 
 struct CountingAllocator;
 
@@ -30,7 +29,7 @@ thread_local! {
 fn record_allocation(size: usize) {
     let _ = LARGE_ALLOCATIONS.try_with(|count| {
         if let Some(current) = count.get() {
-            count.set(Some(current.saturating_add(usize::from(size >= 64 * 1024))));
+            count.set(Some(current.saturating_add(usize::from(size >= 4 * 1024))));
         }
     });
 }
@@ -92,32 +91,47 @@ impl Drop for AllocationTracking {
     }
 }
 
-fn assert_large_map_is_rejected_without_large_allocation(limit: u64) {
-    let source = (0..16_384)
-        .map(|index| (format!("key-{index:05}"), "value".to_owned()))
+fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, owned: bool) {
+    let source = (0..size)
+        .map(|index| {
+            let key = if empty_key && index == 0 { String::new() } else { format!("key-{index:05}") };
+            (key, "value".to_owned())
+        })
         .collect::<HashMap<_, _>>();
+    let owned_source = source.clone();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(StructuredConversionLimits::builder().max_map_entries(limit).build())
+        .operation_limits(
+            qubit_datatype::ConversionOperationLimits::builder()
+                .max_structured_nodes(1)
+                .max_structured_payload_bytes(0)
+                .build(),
+        )
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
 
     let tracking = AllocationTracking::start();
-    let error = DataConverter::from(&source)
-        .to_in::<String>(&mut session)
-        .expect_err("known map length exceeds the configured entry limit");
+    let error = if owned {
+        DataConverter::from(owned_source)
+            .into_target_in::<HashMap<String, String>>(&mut session)
+            .expect_err("first key or value should exceed the structured budget")
+    } else {
+        DataConverter::from(&source)
+            .to_in::<HashMap<String, String>>(&mut session)
+            .expect_err("first key or value should exceed the structured budget")
+    };
     let large_allocations = tracking.finish();
 
-    assert_eq!(error.resource(), Some(ConversionResource::MapEntries));
-    assert_eq!(large_allocations, 0);
+    assert!(matches!(error.resource(), Some(ConversionResource::StructuredNodes | ConversionResource::StructuredPayloadBytes)));
+    assert_eq!(session.structured_nodes_used(), 0);
+    assert_eq!(session.structured_payload_bytes_used(), 0);
+    assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
 }
 
 #[test]
-fn test_string_map_output_rejects_large_map_at_zero_limit_before_large_allocation() {
-    assert_large_map_is_rejected_without_large_allocation(0);
-}
-
-#[test]
-fn test_string_map_output_rejects_large_map_at_one_limit_before_large_allocation() {
-    assert_large_map_is_rejected_without_large_allocation(1);
+fn test_string_map_rejection_is_bounded_for_maximum_maps() {
+    for size in [1_024, 65_536] {
+        assert_first_map_entry_rejection_is_small(size, false, false);
+        assert_first_map_entry_rejection_is_small(size, true, true);
+    }
 }

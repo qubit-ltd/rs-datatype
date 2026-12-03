@@ -40,8 +40,10 @@ use crate::datatype::DataType;
 ///
 /// # Errors
 ///
-/// If admission fails, entries are replayed in canonical key order so the
-/// reported resource and measurement do not depend on the map's hasher.
+/// If admission fails, the canonical minimum entry is measured before the
+/// remaining entries are sorted and replayed, so first-entry rejection avoids
+/// allocation proportional to the map size. Later diagnostics use canonical
+/// key order and do not depend on the map's hasher.
 /// Failed admission does not commit the map.
 ///
 /// # Returns
@@ -56,6 +58,7 @@ pub(super) fn account_string_map_structure(
         value.len(),
         depth,
         value.iter(),
+        || value.iter().min_by(|(left, _), (right, _)| left.cmp(right)),
         || sorted_string_map_entries(value),
         session,
     )
@@ -82,6 +85,7 @@ fn account_string_map_entries<'a>(
     entry_count: usize,
     depth: usize,
     entries: impl IntoIterator<Item = (&'a String, &'a String)>,
+    canonical_first: impl FnOnce() -> Option<(&'a String, &'a String)>,
     canonical_entries: impl FnOnce() -> Vec<(&'a String, &'a String)>,
     session: &mut ConversionSession<'_>,
 ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
@@ -107,7 +111,16 @@ fn account_string_map_entries<'a>(
         depth,
         entries: entry_count,
     })?;
-    admit_string_map_entries(&mut replay, canonical_entries(), depth)?;
+    let first = canonical_first();
+    if let Some((key, value)) = first {
+        admit_string_map_entries(&mut replay, std::iter::once((key, value)), depth)?;
+        let entries = canonical_entries();
+        admit_string_map_entries(
+            &mut replay,
+            entries.into_iter().filter(|(next, _)| *next != key),
+            depth,
+        )?;
+    }
     replay.commit()
 }
 
@@ -142,7 +155,9 @@ fn admit_string_map_entries<'a>(
     Ok(())
 }
 
-/// Accounts a materialized JSON value through rs-budget's canonical traversal.
+/// Accounts a materialized JSON value through qubit-json's `JsonTreeReader`.
+/// The reader follows the iteration order of each JSON object's representation;
+/// rs-budget stages those measurements and commits them transactionally.
 ///
 /// # Parameters
 ///
@@ -411,6 +426,7 @@ mod tests {
                 entries.len(),
                 1,
                 ordered,
+                || Some((&entries[0].0, &entries[0].1)),
                 || vec![(&entries[0].0, &entries[0].1), (&entries[1].0, &entries[1].1)],
                 &mut session,
             )
