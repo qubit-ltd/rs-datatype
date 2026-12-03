@@ -101,6 +101,7 @@ external/
 # Shared Rust project ignore entries (rs-infra)
 **/target/
 /fuzz/artifacts/
+/fuzz/corpus/
 /fuzz/target/
 *.profdata
 *.profraw
