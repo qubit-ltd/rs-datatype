@@ -161,8 +161,8 @@ impl Serialize for CanonicalStringMap<'_> {
     where
         S: Serializer,
     {
-        let prefix = canonical_string_map_prefix(self.value.iter());
         let mut map = serializer.serialize_map(Some(self.value.len()))?;
+        let prefix = canonical_string_map_prefix(self.value.iter());
         for (key, value) in prefix.iter() {
             map.serialize_entry(key, value)?;
         }
