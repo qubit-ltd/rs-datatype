@@ -61,14 +61,7 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 
 ### Core workflow
 
-The strict policy is the default. It preserves whitespace, accepts only the
-default Boolean literals, and rejects precision-losing numeric and Duration
-conversions. An environment-style input normally benefits from the explicit
-`env_friendly()` profile instead. Boolean literal matches take precedence over
-the numeric text byte limit. For an unknown Boolean string, exceeding
-`numeric.max_text_bytes` returns a `NumericTextBytes` limit error even when the
-text is not valid integer syntax; an unknown string within the limit remains an
-`InvalidBoolean` error. Errors report type and resource context without retaining
+The strict policy is the default. It preserves whitespace and rejects precision-losing numeric and Duration conversions. Boolean literals default to `true` and `false`, matched using ASCII case folding; `case_sensitive` can be configured independently. Literal matches happen before length checks. An unmatched string is then checked against `numeric.max_text_bytes`, integer lexical syntax, and `BooleanNumericPolicy` (default `ZeroOrOne`). Thus `+01` is true, `-0` is false, and `2` returns `InvalidBoolean`; setting `BooleanNumericPolicy::Reject` makes the accepted forms literal-only. An overlong unmatched string returns a `NumericTextBytes` limit error before integer parsing. Errors report type and resource context without retaining
 the source value.
 
 ```rust
@@ -333,7 +326,8 @@ for output. Do not create another session to avoid cumulative limits.
 ### Compare mixed numeric values
 
 Choose `NumericComparisonPolicy::Exact` for validation, storage, deterministic
-ordering, and keys. `Approximate` is only for pairwise IEEE-style comparison:
+ordering, and keys. Reject or handle NaN before sorting or building ordered keys,
+because NaN has no ordering. `Approximate` is only for pairwise IEEE-style comparison:
 across mixed representations it can be non-transitive, so do not use it to
 implement `Ord`, sort or group values, or create ordered-map/set keys.
 
@@ -352,7 +346,7 @@ fn main() {
 }
 ```
 
-NaN is unordered and signed zeroes compare equal.
+NaN is unordered and signed zeroes compare equal. Remove or explicitly handle NaN before sorting, even with `Exact`.
 
 Fixed-width comparisons need no heap allocation. Some paths involving
 `BigInt` or `BigDecimal` may clone coefficients or construct exact rational or
@@ -551,6 +545,17 @@ fn main() {
 }
 ```
 
+### Temporal text forms
+
+| Target | Accepted text form |
+| --- | --- |
+| `Date` | `YYYY-MM-DD` |
+| `Time` | `HH:MM:SS[.fraction]` |
+| `PrimitiveDateTime` | `YYYY-MM-DDTHH:MM:SS[.fraction]`, uppercase `T`, no offset |
+| `Instant` (`UtcDateTime`) | Date and clock separated by `T`, `t`, or one ASCII space, followed by explicit `Z/z` or `±HH:MM` offset |
+
+For example, `2024-06-15 12:30:45` is accepted as an `Instant` only with an explicit offset (for example `2024-06-15 12:30:45Z`), but rejected as a `PrimitiveDateTime`; use uppercase `T` there. Canonical string output for `Date` and `PrimitiveDateTime` requires a year in `0000..=9999`; Instant output is UTC and keeps `+00:00`. Converting an already constructed temporal value to its identical type preserves identity and does not apply the text year restriction.
+
 ### Parse Instant text precisely
 
 Enable `time` to add the temporal type mappings; enable both `converter` and
@@ -644,7 +649,7 @@ items are not scanned. Splitting and item-admission errors exhaust the source.
 
 | Symptom | Check | Resolution |
 | --- | --- | --- |
-| `Unsupported` | The active feature set and the source/target pair | Enable `converter` plus the matching rich-type feature, or choose a supported target. |
+| `Unsupported` | The built-in capability matrix covers built-in targets only; check the feature set and pair. Session item admission precedes dispatch, while built-in `Unset` returns `Missing` first. | Enable `converter` and the matching rich-type feature, choose a built-in supported target, or implement a custom `DataConversionTarget` for an additional pair. |
 | `InvalidValue` for `" 42 "` | The strict profile does not trim | Use an explicit policy such as `ConversionPolicy::env_friendly()` only when trimming is intended. |
 | Integer conversion rejects `"3.9"` | Strict numeric rules preserve precision | Keep the rejection or select `ConversionPolicy::lossy()` deliberately. |
 | `LimitExceeded` | Per-value and session limits | Increase the relevant documented limit only after deciding the input is trustworthy. |

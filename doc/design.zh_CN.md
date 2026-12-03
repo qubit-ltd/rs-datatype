@@ -85,10 +85,18 @@ session 来绕过累计限制。
 `DataType::as_str` 和 `DataType::category`。
 
 转换路径拓扑只保留一份内部规范矩阵。公开的 `ConversionCapabilities` 门面先依据当前
-Cargo features 过滤来源和目标的可用性，再查询该矩阵。这样既保留公开的 feature 能力
-发现，又避免文档、能力查询与转换器分派关系各自演化出并行策略表。
+Cargo features 过滤来源和目标的可用性，再查询该矩阵。这样既保留公开的 feature 能力发现，又避免文档、能力查询与转换器分派关系各自演化出并行策略表。该矩阵只描述内置目标；自定义 `DataConversionTarget` 可以支持其他组合。会话准入（包括条目预算）先于分派；内置 `Unset` 来源则在分派前返回 `Missing`。
 
 ## 时间文本契约与迁移
+
+| 目标类型 | 文本形式 |
+| --- | --- |
+| `Date` | `YYYY-MM-DD` |
+| `Time` | `HH:MM:SS[.fraction]` |
+| `PrimitiveDateTime` | `YYYY-MM-DDTHH:MM:SS[.fraction]`，大写 `T`，不带偏移 |
+| Instant（`UtcDateTime`） | 分隔符可为 `T`、`t` 或一个 ASCII 空格，且必须带 `Z/z` 或 `±HH:MM` 偏移 |
+
+同样的空格分隔文本 `2024-06-15 12:30:45`，只有加上明确偏移（例如 `2024-06-15 12:30:45Z`）才可作为 Instant 输入；`PrimitiveDateTime` 必须使用大写 `T`，空格形式会被拒绝。带日期的类型的规范字符串输出要求年份为 `0000..=9999`；已构造值的身份转换保留原值，不受文本格式年份限制。
 
 启用 `converter,time` 后，Instant 文本在日期和时钟之间接受 `T`、`t` 或单个 ASCII 空格；
 必须带显式 `Z/z` 或 `±HH:MM` 偏移，小数秒允许 1 至 9 位。解析器先检查固定位置的 ASCII

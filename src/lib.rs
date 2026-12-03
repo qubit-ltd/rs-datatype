@@ -31,8 +31,13 @@
 //! and
 //! [`ConversionCapabilities::supported_targets`](https://docs.rs/qubit-datatype/latest/qubit_datatype/struct.ConversionCapabilities.html#method.supported_targets).
 //! These APIs are available with `converter`.
-//! Other pairs return `DataConversionErrorKind::Unsupported`, and conversions
-//! are not chained implicitly.
+//! This capability matrix describes built-in targets only. Each conversion
+//! session admits the source and checks its item budget before dispatch; a
+//! built-in `Unset` source returns `Missing` before dispatch. Custom targets
+//! implement [`DataConversionTarget`] and may accept pairs absent from the
+//! built-in matrix. Other built-in pairs return
+//! `DataConversionErrorKind::Unsupported`, and conversions are not chained
+//! implicitly.
 //!
 //! `NumericConversionPolicy` configures fractional-to-integer conversion,
 //! numeric-to-float rounding, and text-to-float rounding independently.
@@ -56,11 +61,98 @@
 //! owned sources; each `String` source is normalized exactly once.
 //!
 //! Strings are not trimmed by default and are normalized exactly once.
-//! Boolean text defaults to `true` and `false`; numeric 0/1 handling is
-//! controlled independently by `BooleanNumericPolicy`. By default, Duration
+//! Boolean text defaults to `true` and `false`, matched with ASCII
+//! case-insensitive comparison; literal case sensitivity is configurable
+//! independently. Literal matches take precedence over length checks. An
+//! unmatched value is then checked against the text length limit, integer
+//! lexical syntax, and `BooleanNumericPolicy` (which defaults to
+//! `ZeroOrOne`). Set it to `Reject` to accept literals only. By default, Duration
 //! text rejects omitted suffixes and accepts
 //! `[0-9]+(ns|us|µs|μs|ms|s|min|h|d)`. Strict mode accepts all three
 //! microsecond spellings; lenient mode additionally accepts `m` for minutes.
+//!
+//! A capability query covers built-in targets; session admission happens
+//! before dispatch, and built-in `Unset` returns `Missing` before dispatch.
+//! Custom targets can add pairs beyond that matrix. This example demonstrates
+//! the distinction and the admission order (with `converter`).
+//!
+//! ```
+//! # #[cfg(feature = "converter")]
+//! # {
+//! use qubit_datatype::{
+//!     ConversionLimits, ConversionOperationLimits, DataConversionErrorKind,
+//!     DataConversionTarget, DataConverter, DataType, DataTypeOf,
+//! };
+//!
+//! struct CustomBool;
+//! impl DataTypeOf for CustomBool {
+//!     const DATA_TYPE: DataType = DataType::Bool;
+//! }
+//! impl DataConversionTarget for CustomBool {
+//!     fn convert(input: qubit_datatype::AdmittedConversion<'_, '_, '_>)
+//!         -> Result<Self, qubit_datatype::DataConversionError> {
+//!         assert_eq!(input.source().data_type(), DataType::Char);
+//!         Ok(Self)
+//!     }
+//! }
+//!
+//! assert_eq!(
+//!     DataConverter::from('x').to::<bool>().unwrap_err().kind(),
+//!     DataConversionErrorKind::Unsupported,
+//! );
+//! assert!(DataConverter::from('x').to::<CustomBool>().is_ok());
+//! let target = DataConverter::from('x');
+//! assert_eq!(
+//!     target.to::<bool>().unwrap_err().kind(),
+//!     DataConversionErrorKind::Unsupported,
+//! );
+//! assert_eq!(
+//!     DataConverter::Unset(DataType::Char).to::<bool>().unwrap_err().kind(),
+//!     DataConversionErrorKind::Missing,
+//! );
+//! let limits = ConversionLimits::builder()
+//!     .operation_limits(ConversionOperationLimits::builder().max_items(0).build())
+//!     .build();
+//! assert_eq!(
+//!     target.to_with::<bool>(&Default::default(), &limits).unwrap_err().kind(),
+//!     DataConversionErrorKind::LimitExceeded,
+//! );
+//! # }
+//! ```
+//!
+
+//! With `converter`, Boolean literals are matched before integer fallback.
+//!
+//! ```
+//! # #[cfg(feature = "converter")]
+//! # {
+//! use qubit_datatype::{BooleanConversionPolicy, BooleanNumericPolicy, ConversionPolicy, DataConversionErrorKind, DataConverter, InvalidValueReason};
+//!
+//! assert!(DataConverter::from("+01").to::<bool>().unwrap());
+//! assert!(!DataConverter::from("-0").to::<bool>().unwrap());
+//! assert_eq!(
+//!     DataConverter::from("2").to::<bool>().unwrap_err().kind(),
+//!     DataConversionErrorKind::InvalidValue,
+//! );
+//! assert_eq!(
+//!     DataConverter::from("2").to::<bool>().unwrap_err().reason(),
+//!     Some(&InvalidValueReason::InvalidBoolean),
+//! );
+//! let policy = ConversionPolicy::builder()
+//!     .boolean_policy(
+//!         BooleanConversionPolicy::builder()
+//!             .numeric_policy(BooleanNumericPolicy::Reject)
+//!             .build()
+//!             .unwrap(),
+//!     )
+//!     .build();
+//! assert_eq!(
+//!     DataConverter::from("1").to_with::<bool>(&policy, &Default::default())
+//!         .unwrap_err().kind(),
+//!     DataConversionErrorKind::InvalidValue,
+//! );
+//! # }
+//! ```
 //!
 //! # Example
 //!

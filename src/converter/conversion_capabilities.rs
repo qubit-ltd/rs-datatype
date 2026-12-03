@@ -10,7 +10,12 @@
 use super::internal::supports_conversion;
 use crate::DataType;
 
-/// Describes conversion paths compiled into the current crate build.
+/// Describes built-in conversion paths compiled into the current crate build.
+///
+/// This matrix covers built-in targets only; custom
+/// [`DataConversionTarget`](crate::DataConversionTarget) implementations may
+/// accept additional source/target pairs. Session item admission happens before
+/// dispatch, while a built-in `Unset` source returns `Missing` before dispatch.
 ///
 /// Capability checks describe whether an implementation path exists. They do
 /// not guarantee that a concrete value satisfies the active conversion policy
@@ -25,6 +30,42 @@ use crate::DataType;
 /// let capabilities = ConversionCapabilities::current();
 /// assert!(capabilities.supports(DataType::String, DataType::Int32));
 /// assert!(!capabilities.supports(DataType::StringMap, DataType::Bool));
+/// ```
+///
+/// A missing built-in source and an exhausted item budget are rejected before
+/// normal built-in dispatch. Custom targets can support additional pairs:
+///
+/// ```
+/// use qubit_datatype::{
+///     ConversionCapabilities, ConversionLimits, ConversionOperationLimits,
+///     DataConversionErrorKind, DataConversionTarget, DataConverter, DataType,
+///     DataTypeOf,
+/// };
+///
+/// struct CustomBool;
+/// impl DataTypeOf for CustomBool {
+///     const DATA_TYPE: DataType = DataType::Bool;
+/// }
+/// impl DataConversionTarget for CustomBool {
+///     fn convert(input: qubit_datatype::AdmittedConversion<'_, '_, '_>)
+///         -> Result<Self, qubit_datatype::DataConversionError> {
+///         assert_eq!(input.source().data_type(), DataType::Char);
+///         Ok(Self)
+///     }
+/// }
+///
+/// let capabilities = ConversionCapabilities::current();
+/// assert!(!capabilities.supports(DataType::Char, DataType::Bool));
+/// assert_eq!(DataConverter::from('x').to::<bool>().unwrap_err().kind(),
+///     DataConversionErrorKind::Unsupported);
+/// assert!(DataConverter::from('x').to::<CustomBool>().is_ok());
+/// assert_eq!(DataConverter::Unset(DataType::Char).to::<bool>().unwrap_err().kind(),
+///     DataConversionErrorKind::Missing);
+/// let limits = ConversionLimits::builder()
+///     .operation_limits(ConversionOperationLimits::builder().max_items(0).build())
+///     .build();
+/// assert_eq!(DataConverter::from('x').to_with::<bool>(&Default::default(), &limits)
+///     .unwrap_err().kind(), DataConversionErrorKind::LimitExceeded);
 /// ```
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

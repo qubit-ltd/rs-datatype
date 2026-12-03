@@ -13,7 +13,9 @@ use serde::Serialize;
 /// Selects exact or floating-projection numeric comparison.
 ///
 /// [`Self::Exact`] provides deterministic mathematical ordering across numeric
-/// representations. [`Self::Approximate`] performs a pair-dependent projection
+/// representations. Handle or reject NaN before sorting or constructing
+/// ordered keys: NaN has no ordering. [`Self::Approximate`] performs a
+/// pair-dependent projection
 /// and is not transitive, so it must not be used to implement [`Ord`], sort or
 /// group values, or construct keys for ordered maps and sets.
 ///
@@ -23,8 +25,18 @@ use serde::Serialize;
 /// # Examples
 ///
 /// ```
-/// use qubit_datatype::NumericComparisonPolicy;
+/// use qubit_datatype::{NumberRef, NumericComparisonPolicy};
 ///
+/// let mut values = vec![
+///     NumberRef::from(3.0_f64),
+///     NumberRef::from(f64::NAN),
+///     NumberRef::from(1_i32),
+/// ];
+/// values.retain(|value| !value.is_nan());
+/// values.sort_by(|left, right| {
+///     left.compare(*right, NumericComparisonPolicy::Exact).unwrap()
+/// });
+/// assert_eq!(values.len(), 2);
 /// assert_eq!(NumericComparisonPolicy::default(), NumericComparisonPolicy::Exact);
 /// ```
 #[must_use]

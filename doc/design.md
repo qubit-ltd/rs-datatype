@@ -118,11 +118,23 @@ Callers use `DataType::as_str` and `DataType::category` directly.
 
 Conversion path topology has one internal canonical matrix. The public
 `ConversionCapabilities` facade first filters source and target availability
-using the active Cargo features, then consults that matrix. This keeps feature
+using the active Cargo features, then consults that matrix. It describes built-in
+targets only; custom `DataConversionTarget` implementations may support other
+pairs. Session admission, including the item budget, precedes dispatch, while a
+built-in `Unset` source returns `Missing` before dispatch. This keeps feature
 discovery public while preventing documentation, capability queries, and
 converter dispatch relationships from developing parallel policy tables.
 
 ## Temporal text contract and migration
+
+| Target | Text form |
+| --- | --- |
+| `Date` | `YYYY-MM-DD` |
+| `Time` | `HH:MM:SS[.fraction]` |
+| `PrimitiveDateTime` | `YYYY-MM-DDTHH:MM:SS[.fraction]`, uppercase `T`, no offset |
+| Instant (`UtcDateTime`) | `T`, `t`, or one ASCII space separator, with explicit `Z/z` or `±HH:MM` offset |
+
+The same space-delimited `2024-06-15 12:30:45` form is accepted by the Instant parser only when an explicit offset is appended (for example `2024-06-15 12:30:45Z`); `PrimitiveDateTime` requires uppercase `T` and rejects the space. Canonical string output for the date-bearing types requires years `0000..=9999`; identity conversion of already constructed values preserves the value and is not constrained by text formatting limits.
 
 With `converter,time`, Instant text accepts `T`, `t`, or one ASCII space as
 the date-time separator, an explicit `Z/z` or `±HH:MM` offset, and one through
