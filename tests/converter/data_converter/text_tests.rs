@@ -150,9 +150,7 @@ fn test_temporal_text_length_boundaries() {
     ] {
         let result = match to {
             DataType::Time => DataConverter::from(text.as_str()).to::<Time>().map(|_| ()),
-            DataType::DateTime => DataConverter::from(text.as_str())
-                .to::<PrimitiveDateTime>()
-                .map(|_| ()),
+            DataType::DateTime => DataConverter::from(text.as_str()).to::<PrimitiveDateTime>().map(|_| ()),
             DataType::Instant => DataConverter::from(text.as_str()).to::<UtcDateTime>().map(|_| ()),
             _ => unreachable!(),
         };
@@ -174,28 +172,40 @@ fn test_temporal_text_length_boundaries() {
         let friendly = ConversionPolicy::env_friendly();
         match to {
             DataType::Time => {
-                assert!(DataConverter::from(text.as_str())
-                    .to_with::<Time>(&strict, ConversionLimits::default_ref())
-                    .is_err());
-                assert!(DataConverter::from(text.as_str())
-                    .to_with::<Time>(&friendly, ConversionLimits::default_ref())
-                    .is_ok());
+                assert!(
+                    DataConverter::from(text.as_str())
+                        .to_with::<Time>(&strict, ConversionLimits::default_ref())
+                        .is_err()
+                );
+                assert!(
+                    DataConverter::from(text.as_str())
+                        .to_with::<Time>(&friendly, ConversionLimits::default_ref())
+                        .is_ok()
+                );
             }
             DataType::DateTime => {
-                assert!(DataConverter::from(text.as_str())
-                    .to_with::<PrimitiveDateTime>(&strict, ConversionLimits::default_ref())
-                    .is_err());
-                assert!(DataConverter::from(text.as_str())
-                    .to_with::<PrimitiveDateTime>(&friendly, ConversionLimits::default_ref())
-                    .is_ok());
+                assert!(
+                    DataConverter::from(text.as_str())
+                        .to_with::<PrimitiveDateTime>(&strict, ConversionLimits::default_ref())
+                        .is_err()
+                );
+                assert!(
+                    DataConverter::from(text.as_str())
+                        .to_with::<PrimitiveDateTime>(&friendly, ConversionLimits::default_ref())
+                        .is_ok()
+                );
             }
             DataType::Instant => {
-                assert!(DataConverter::from(text.as_str())
-                    .to_with::<UtcDateTime>(&strict, ConversionLimits::default_ref())
-                    .is_err());
-                assert!(DataConverter::from(text.as_str())
-                    .to_with::<UtcDateTime>(&friendly, ConversionLimits::default_ref())
-                    .is_ok());
+                assert!(
+                    DataConverter::from(text.as_str())
+                        .to_with::<UtcDateTime>(&strict, ConversionLimits::default_ref())
+                        .is_err()
+                );
+                assert!(
+                    DataConverter::from(text.as_str())
+                        .to_with::<UtcDateTime>(&friendly, ConversionLimits::default_ref())
+                        .is_ok()
+                );
             }
             _ => unreachable!(),
         }
@@ -206,15 +216,21 @@ fn test_temporal_text_length_boundaries() {
     let padded_time = format!(" {time} \n");
     let padded_datetime = format!(" {datetime} \n");
     let padded_instant = format!(" {instant} \n");
-    assert!(DataConverter::from(padded_time.as_str())
-        .to_in::<Time>(&mut session)
-        .is_ok());
-    assert!(DataConverter::from(padded_datetime.as_str())
-        .to_in::<PrimitiveDateTime>(&mut session)
-        .is_ok());
-    assert!(DataConverter::from(padded_instant.as_str())
-        .to_in::<UtcDateTime>(&mut session)
-        .is_ok());
+    assert!(
+        DataConverter::from(padded_time.as_str())
+            .to_in::<Time>(&mut session)
+            .is_ok()
+    );
+    assert!(
+        DataConverter::from(padded_datetime.as_str())
+            .to_in::<PrimitiveDateTime>(&mut session)
+            .is_ok()
+    );
+    assert!(
+        DataConverter::from(padded_instant.as_str())
+            .to_in::<UtcDateTime>(&mut session)
+            .is_ok()
+    );
     assert_eq!(session.items_used(), 3);
     assert_eq!(
         session.input_bytes_used(),

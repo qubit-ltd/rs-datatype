@@ -524,7 +524,11 @@ fn test_json_tree_string_map_budget_follows_object_insertion_order_and_rolls_bac
         assert_eq!(session.structured_payload_bytes_used(), 0);
 
         let payload_limits = ConversionLimits::builder()
-            .operation_limits(ConversionOperationLimits::builder().max_structured_payload_bytes(1).build())
+            .operation_limits(
+                ConversionOperationLimits::builder()
+                    .max_structured_payload_bytes(1)
+                    .build(),
+            )
             .build();
         let mut session = ConversionSession::new(&policy, &payload_limits);
         let error = DataConverter::from(&json)

@@ -115,11 +115,7 @@ fn account_string_map_entries<'a>(
     if let Some((key, value)) = first {
         admit_string_map_entries(&mut replay, std::iter::once((key, value)), depth)?;
         let entries = canonical_entries();
-        admit_string_map_entries(
-            &mut replay,
-            entries.into_iter().filter(|(next, _)| *next != key),
-            depth,
-        )?;
+        admit_string_map_entries(&mut replay, entries.into_iter().filter(|(next, _)| *next != key), depth)?;
     }
     replay.commit()
 }

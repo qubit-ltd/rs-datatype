@@ -94,7 +94,11 @@ impl Drop for AllocationTracking {
 fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, owned: bool) {
     let source = (0..size)
         .map(|index| {
-            let key = if empty_key && index == 0 { String::new() } else { format!("key-{index:05}") };
+            let key = if empty_key && index == 0 {
+                String::new()
+            } else {
+                format!("key-{index:05}")
+            };
             (key, "value".to_owned())
         })
         .collect::<HashMap<_, _>>();
@@ -122,7 +126,10 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, owned
     };
     let large_allocations = tracking.finish();
 
-    assert!(matches!(error.resource(), Some(ConversionResource::StructuredNodes | ConversionResource::StructuredPayloadBytes)));
+    assert!(matches!(
+        error.resource(),
+        Some(ConversionResource::StructuredNodes | ConversionResource::StructuredPayloadBytes)
+    ));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
     assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
