@@ -55,6 +55,67 @@ fn options_with_limits(limits: NumericConversionLimits) -> (ConversionPolicy, Co
     )
 }
 
+/// Rejects signs misplaced before a decimal's first mantissa digit while
+/// preserving supported decimal spellings under every numeric policy.
+#[test]
+#[cfg(feature = "big-decimal")]
+fn test_decimal_text_sign_and_underscore_syntax_across_policies() {
+    let policies = [
+        ConversionPolicy::strict(),
+        ConversionPolicy::lossy(),
+        ConversionPolicy::builder()
+            .numeric_policy(NumericConversionPolicy::env_friendly())
+            .build(),
+    ];
+    let limits = ConversionLimits::default();
+
+    for policy in &policies {
+        for text in [".-1", ".+1", ".-1e2"] {
+            for error in [
+                DataConverter::from(text)
+                    .to_with::<BigDecimal>(policy, &limits)
+                    .unwrap_err(),
+                DataConverter::from(text.to_owned())
+                    .into_target_with::<BigDecimal>(policy, &limits)
+                    .unwrap_err(),
+            ] {
+                assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue, "{text}");
+                assert!(
+                    matches!(error.reason(), Some(InvalidValueReason::InvalidSyntax { .. })),
+                    "{text}"
+                );
+            }
+        }
+
+        for (text, expected) in [
+            (".5", "0.5"),
+            ("+.5", "0.5"),
+            ("-.5", "-0.5"),
+            ("1e+2", "100"),
+            ("1e-2", "0.01"),
+            ("-1e2", "-100"),
+            ("12_34", "1234"),
+            ("1__2", "12"),
+            ("12_", "12"),
+            ("1_2.5", "12.5"),
+        ] {
+            let expected =
+                BigDecimal::from_str(expected).expect("expected decimal literal should parse");
+            assert_eq!(
+                DataConverter::from(text).to_with::<BigDecimal>(policy, &limits),
+                Ok(expected.clone()),
+                "borrowed {text}",
+            );
+            assert_eq!(
+                DataConverter::from(text.to_owned())
+                    .into_target_with::<BigDecimal>(policy, &limits),
+                Ok(expected),
+                "owned {text}",
+            );
+        }
+    }
+}
+
 /// Test conversions from borrowed and owned string values.
 #[test]
 fn test_data_converter_from_string_converts_to_numbers_and_bool() {
