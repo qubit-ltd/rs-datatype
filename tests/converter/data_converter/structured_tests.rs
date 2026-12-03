@@ -70,6 +70,26 @@ impl DataConversionTarget for StringMapTarget {
     }
 }
 
+#[cfg(feature = "json")]
+#[derive(Debug)]
+struct DecodeJsonTarget(serde_json::Value);
+
+#[cfg(feature = "json")]
+impl DataTypeOf for DecodeJsonTarget {
+    const DATA_TYPE: DataType = DataType::Json;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for DecodeJsonTarget {
+    fn convert(mut input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        let source = match input.source() {
+            DataConverter::String(text) => text.as_bytes().to_vec(),
+            _ => return Err(input.unsupported()),
+        };
+        input.decode_json(&source).map(Self)
+    }
+}
+
 /// Assert an invalid-syntax error with exact source and target types.
 fn assert_invalid_syntax<T>(result: Result<T, DataConversionError>, to: DataType, expected: &'static str) {
     let matches_expected = matches!(
@@ -307,6 +327,115 @@ fn test_data_converter_structure_limit_root_container_and_zero_boundaries() {
             .build(),
         Some(ConversionResource::MapEntries),
     );
+}
+
+/// Documents depth boundaries for structural admission and the text deserializer.
+#[cfg(feature = "json")]
+#[test]
+fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::builder()
+        .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_structured_nodes(10_000)
+                .build(),
+        )
+        .build();
+    let text_at_depth = |depth: usize| {
+        format!("{}0{}", "[".repeat(depth - 1), "]".repeat(depth - 1))
+    };
+    let object_text_at_depth = |depth: usize| {
+        format!("{}0{}", r#"{"x":"#.repeat(depth - 1), "}".repeat(depth - 1))
+    };
+    let value_at_depth = |depth: usize| {
+        (1..depth).fold(serde_json::json!(0), |value, _| {
+            serde_json::Value::Array(vec![value])
+        })
+    };
+    let text_128 = text_at_depth(128);
+    assert!(DataConverter::from(text_128.as_str())
+        .to_with::<serde_json::Value>(&policy, &limits)
+        .is_ok());
+    let object_text_128 = object_text_at_depth(128);
+    let object_result = DataConverter::from(object_text_128.as_str())
+        .to_with::<serde_json::Value>(&policy, &limits);
+    assert!(
+        object_result.is_ok(),
+        "object-root depth 128 should fit: {object_result:?}"
+    );
+    for depth in [128, 129] {
+        let value = value_at_depth(depth);
+        assert!(DataConverter::from(&value)
+            .to_with::<serde_json::Value>(&policy, &limits)
+            .is_ok());
+        assert!(DataConverter::from(value)
+            .into_target_with::<serde_json::Value>(&policy, &limits)
+            .is_ok());
+    }
+
+    let text_129 = text_at_depth(129);
+    let error = DataConverter::from(text_129.as_str())
+        .to_with::<serde_json::Value>(&policy, &limits)
+        .expect_err("the locked JSON text deserializer rejects this nesting depth");
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(error.resource(), None);
+    let custom_error = DataConverter::from(text_129.as_str())
+        .to_with::<DecodeJsonTarget>(&policy, &limits)
+        .expect_err("custom decode_json uses the same locked text deserializer");
+    assert_eq!(custom_error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(custom_error.resource(), None);
+
+    let text_151 = text_at_depth(151);
+    let value_151 = value_at_depth(151);
+    let depth_error = DataConverter::from(text_151.as_str())
+        .to_with::<serde_json::Value>(&policy, &limits)
+        .expect_err("structural admission rejects depth 151");
+    assert_eq!(
+        depth_error.resource(),
+        Some(ConversionResource::StructuredDepth)
+    );
+    let borrowed_error = DataConverter::from(&value_151)
+        .to_with::<serde_json::Value>(&policy, &limits)
+        .expect_err("borrowed materialized tree exceeds structural depth");
+    assert_eq!(
+        borrowed_error.resource(),
+        Some(ConversionResource::StructuredDepth)
+    );
+    let mut consuming_session = ConversionSession::new(&policy, &limits);
+    let consuming_error = DataConverter::from(value_151.clone())
+        .into_target_in::<serde_json::Value>(&mut consuming_session)
+        .expect_err("consuming materialized tree exceeds structural depth");
+    assert_eq!(
+        consuming_error.resource(),
+        Some(ConversionResource::StructuredDepth)
+    );
+    assert_eq!(consuming_session.structured_nodes_used(), 0);
+    let custom_depth_error = DataConverter::from(text_151.as_str())
+        .to_with::<DecodeJsonTarget>(&policy, &limits)
+        .expect_err("custom decode_json enforces structural admission");
+    assert_eq!(
+        custom_depth_error.resource(),
+        Some(ConversionResource::StructuredDepth)
+    );
+
+    let decoded = DataConverter::from(text_128.as_str())
+        .to_with::<DecodeJsonTarget>(&policy, &limits)
+        .expect("custom decode_json follows the locked text deserializer boundary");
+    assert!(matches!(decoded.0, serde_json::Value::Array(_)));
+    let mut session = ConversionSession::new(&policy, &limits);
+    let error = DataConverter::from(text_129.as_str())
+        .to_in::<DecodeJsonTarget>(&mut session)
+        .expect_err("custom text deserialization reports its decoder error");
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(session.structured_nodes_used(), 0);
+
+    let mut session = ConversionSession::new(&policy, &limits);
+    let error = DataConverter::from(&value_151)
+        .to_in::<serde_json::Value>(&mut session)
+        .expect_err("borrowed materialized tree exceeds structural depth");
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredDepth));
+    assert_eq!(session.structured_nodes_used(), 0);
 }
 
 /// Verifies StringMap-to-String rejects a known map size before JSON traversal.

@@ -38,6 +38,12 @@ pub use structured_conversion_limits_builder::StructuredConversionLimitsBuilder;
 /// container limit permits only empty containers; a zero depth limit rejects
 /// every root value.
 ///
+/// Structural depth is independent of a text target deserializer's own
+/// nesting limit. With the locked `serde_json` dependency, tested nested-array
+/// and nested-object target shapes decode from text at root-counted depth 128
+/// and return a deserialization error at 129. These observed text boundaries
+/// are dependency- and target-shape-specific, not universal guarantees.
+///
 /// # Examples
 ///
 /// ```

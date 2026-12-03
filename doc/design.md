@@ -60,6 +60,16 @@ retains the already charged item and source bytes and adds no structured or
 output charges. Built-in text-to-JSON conversion continues to check normalized
 source text before decoding.
 
+Structured depth admission is separate from the text target deserializer's
+nesting limit. With the locked `serde_json` dependency, tested nested-array
+and nested-object target shapes succeed as text at root-counted depth 128 and
+report a deserialization error at 129. Materialized values are governed by
+structural admission; with `max_depth = 150`, depth 151 reports
+`StructuredDepth`. These numeric text boundaries are observations for the
+locked dependency and target shapes, not universal `serde_json` guarantees.
+Custom targets calling `AdmittedConversion::decode_json()` use the same text
+deserializer boundary.
+
 JSON decode failures retain only a datatype-owned category and optional line
 and column through `DataConversionError::json_diagnostic()`. This metadata
 never includes input values, keys, or backend error text. Coordinates refer to

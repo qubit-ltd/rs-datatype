@@ -505,6 +505,16 @@ The same checks apply when the source is already a materialized
 `serde_json::Value`. A zero depth limit rejects even a root scalar because its
 depth is one; zero sequence or map limits accept only empty containers.
 
+Structural depth admission and text deserialization have separate limits. With
+the currently locked `serde_json` dependency, the tested nested-array and
+nested-object target shapes succeed at root-counted depth 128. At depth 129,
+text decoding reports a deserialization error while materialized values remain
+governed by structural admission. At depth 151, both paths report
+`StructuredDepth` when `max_depth` is 150. These numeric text boundaries
+describe this locked dependency and target shapes; they are not universal
+`serde_json` guarantees. A custom target using
+`AdmittedConversion::decode_json` follows the same text deserializer boundary.
+
 ### Control policy builder order
 
 Group setters such as `string_policy` replace the whole policy group. Leaf
