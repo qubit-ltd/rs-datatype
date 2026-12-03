@@ -494,16 +494,13 @@ impl<'a> NumberRef<'a> {
             let has_big_decimal = false;
             if has_big_integer || has_big_decimal {
                 #[cfg(feature = "big-decimal")]
-                if policy == NumericComparisonPolicy::Exact
-                    && self.is_big_decimal() != right.is_big_decimal()
+                if self.is_big_decimal() != right.is_big_decimal()
                     && let Some(ordering) = self.compare_zero_or_opposite_sign(right)
                 {
                     return Some(ordering);
                 }
                 #[cfg(feature = "big-decimal")]
-                if policy == NumericComparisonPolicy::Exact
-                    && let Some(ordering) = self.compare_big_decimal_mixed(right)
-                {
+                if let Some(ordering) = self.compare_big_decimal_mixed(right) {
                     return Some(ordering);
                 }
                 return self.compare_exact_rational(right);
