@@ -63,10 +63,22 @@ source text before decoding.
 Structured depth admission is separate from the text target deserializer's
 nesting limit. With the locked `serde_json` dependency, tested nested-array
 and nested-object target shapes succeed as text at root-counted depth 128 and
-report a deserialization error at 129. Materialized values are governed by
-structural admission; with `max_depth = 150`, depth 151 reports
-`StructuredDepth`. These numeric text boundaries are observations for the
-locked dependency and target shapes, not universal `serde_json` guarantees.
+report a deserialization error at 129 if structural admission permits them.
+The default `max_depth` is 128, so depth 129 normally reports
+`StructuredDepth` before deserialization. To observe the text deserializer's
+boundary, raise the structural limit, for example:
+
+```rust
+let limits = ConversionLimits::builder()
+    .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+    .build();
+```
+
+With that setting, depth 129 materialized values pass structural admission,
+while text decoding of the tested shapes reports a deserialization error.
+Depth 151 remains structurally rejected. These numeric text boundaries are
+observations for the locked dependency and tested shapes, not universal
+`serde_json` guarantees.
 Custom targets calling `AdmittedConversion::decode_json()` use the same text
 deserializer boundary.
 

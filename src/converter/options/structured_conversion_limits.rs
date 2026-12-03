@@ -39,10 +39,24 @@ pub use structured_conversion_limits_builder::StructuredConversionLimitsBuilder;
 /// every root value.
 ///
 /// Structural depth is independent of a text target deserializer's own
-/// nesting limit. With the locked `serde_json` dependency, tested nested-array
-/// and nested-object target shapes decode from text at root-counted depth 128
-/// and return a deserialization error at 129. These observed text boundaries
-/// are dependency- and target-shape-specific, not universal guarantees.
+/// nesting limit. The default depth limit is 128, so text at depth 129 is
+/// rejected during structural admission with `StructuredDepth`. To let a
+/// target reach the text deserializer, configure a larger structural limit:
+///
+/// ```
+/// use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+///
+/// let limits = ConversionLimits::builder()
+///     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+///     .build();
+/// assert_eq!(limits.structured().max_depth(), 150);
+/// ```
+///
+/// With the locked `serde_json` dependency, tested nested-array and
+/// nested-object target shapes decode from text at root-counted depth 128 and
+/// return a deserialization error at 129 when structural admission allows it.
+/// These observed text boundaries are dependency- and target-shape-specific,
+/// not universal guarantees.
 ///
 /// # Examples
 ///

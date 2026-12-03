@@ -389,6 +389,15 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 serde_json = "1.0"
 ```
 
+默认 `max_depth` 为 128，因此深度 129 的文本值会在 JSON 解码器运行前因结构准入失败，报告
+`StructuredDepth`。若应用需要观察解码器自身的深度边界，应先提高结构深度上限：
+
+```rust
+let limits = ConversionLimits::builder()
+    .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+    .build();
+```
+
 ```rust
 use qubit_datatype::{
     ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
@@ -429,9 +438,10 @@ fn main() {
 
 结构深度准入与文本反序列化有各自独立的限制。对于当前锁定的 `serde_json` 依赖，测试中的
 嵌套数组和嵌套对象目标形状在根计为 1 的深度 128 可以成功。深度 129 的文本解码会报告反序列化
-错误，而已物化值仍由结构准入控制。`max_depth` 为 150 时，深度 151 的两条路径都会报告
-`StructuredDepth`。这些文本深度数字只描述当前锁定依赖和目标形状，不代表 `serde_json` 的通用
-保证。自定义目标调用 `AdmittedConversion::decode_json` 时也遵循相同的文本反序列化边界。
+错误；默认 `max_depth` 为 128 时会先报告 `StructuredDepth`。将 `max_depth` 设为 150 后，深度 129
+的已物化值可以通过结构准入，而文本解码会报告反序列化错误。深度 151 的两条路径都会报告
+`StructuredDepth`。这些文本深度数字只描述当前锁定依赖和测试形状，不代表 `serde_json` 的通用保证。
+自定义目标调用 `AdmittedConversion::decode_json` 时也遵循相同的文本反序列化边界，但仍先经过结构准入。
 
 JSON 文本转换为 `serde_json::Value` 时，由 `structured.rs` 委托 `serde_json` 解码；因此重复键
 遵循该后端的物化行为，例如 `{"a":"first","a":"last"}` 会保留最后一个值。`StringMap` 使用独立的

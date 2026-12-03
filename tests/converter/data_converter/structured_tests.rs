@@ -35,6 +35,8 @@ use qubit_datatype::DataConversionTarget;
 use qubit_datatype::DataConverter;
 #[cfg(feature = "json")]
 use qubit_datatype::DataFormat;
+#[cfg(feature = "json")]
+use qubit_datatype::JsonConversionErrorCategory;
 use qubit_datatype::DataType;
 #[cfg(feature = "json")]
 use qubit_datatype::DataTypeOf;
@@ -395,7 +397,8 @@ fn test_data_converter_structure_limit_root_container_and_zero_boundaries() {
 #[test]
 fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
     let policy = ConversionPolicy::strict();
-    let limits = ConversionLimits::builder()
+    let default_limits = ConversionLimits::default();
+    let extended_limits = ConversionLimits::builder()
         .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
         .operation_limits(
             ConversionOperationLimits::builder()
@@ -403,92 +406,200 @@ fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
                 .build(),
         )
         .build();
-    let text_at_depth = |depth: usize| format!("{}0{}", "[".repeat(depth - 1), "]".repeat(depth - 1));
-    let object_text_at_depth = |depth: usize| format!("{}0{}", r#"{"x":"#.repeat(depth - 1), "}".repeat(depth - 1));
-    let value_at_depth =
-        |depth: usize| (1..depth).fold(serde_json::json!(0), |value, _| serde_json::Value::Array(vec![value]));
+    let text_at_depth =
+        |depth: usize| format!("{}0{}", "[".repeat(depth - 1), "]".repeat(depth - 1));
+    let object_text_at_depth =
+        |depth: usize| format!("{}0{}", r#"{"x":"#.repeat(depth - 1), "}".repeat(depth - 1));
+    let value_at_depth = |depth: usize| {
+        (1..depth).fold(serde_json::json!(0), |value, _| {
+            serde_json::Value::Array(vec![value])
+        })
+    };
+    let object_value_at_depth = |depth: usize| {
+        (1..depth).fold(
+            serde_json::json!(0),
+            |value, _| serde_json::json!({"x": value}),
+        )
+    };
+
+    for (depth, make_text, make_value) in [
+        (
+            128,
+            &text_at_depth as &dyn Fn(usize) -> String,
+            &value_at_depth as &dyn Fn(usize) -> serde_json::Value,
+        ),
+        (128, &object_text_at_depth, &object_value_at_depth),
+    ] {
+        let text = make_text(depth);
+        let value = make_value(depth);
+        for limits in [&default_limits, &extended_limits] {
+            assert!(
+                DataConverter::from(text.as_str())
+                    .to_with::<serde_json::Value>(&policy, limits)
+                    .is_ok()
+            );
+            assert!(
+                DataConverter::from(text.as_str())
+                    .to_with::<DecodeJsonTarget>(&policy, limits)
+                    .is_ok()
+            );
+            assert!(
+                DataConverter::from(&value)
+                    .to_with::<serde_json::Value>(&policy, limits)
+                    .is_ok()
+            );
+            assert!(
+                DataConverter::from(value.clone())
+                    .into_target_with::<serde_json::Value>(&policy, limits)
+                    .is_ok()
+            );
+        }
+    }
+
+    for (make_text, make_value) in [
+        (
+            &text_at_depth as &dyn Fn(usize) -> String,
+            &value_at_depth as &dyn Fn(usize) -> serde_json::Value,
+        ),
+        (&object_text_at_depth, &object_value_at_depth),
+    ] {
+        let text_129 = make_text(129);
+        let value_129 = make_value(129);
+        for (label, limits) in [("default", &default_limits), ("extended", &extended_limits)] {
+            if label == "default" {
+                let mut session = ConversionSession::new(&policy, limits);
+                let error = DataConverter::from(text_129.as_str())
+                    .to_in::<serde_json::Value>(&mut session)
+                    .expect_err("default structural admission rejects depth 129");
+                assert_eq!(error.resource(), Some(ConversionResource::StructuredDepth));
+                assert_eq!(session.structured_nodes_used(), 0);
+                let mut custom_session = ConversionSession::new(&policy, limits);
+                let custom_error = DataConverter::from(text_129.as_str())
+                    .to_in::<DecodeJsonTarget>(&mut custom_session)
+                    .expect_err(
+                        "default structural admission rejects custom decode_json depth 129",
+                    );
+                assert_eq!(
+                    custom_error.resource(),
+                    Some(ConversionResource::StructuredDepth)
+                );
+                assert_eq!(custom_session.structured_nodes_used(), 0);
+                let mut borrowed_session = ConversionSession::new(&policy, limits);
+                let borrowed_error = DataConverter::from(&value_129)
+                    .to_in::<serde_json::Value>(&mut borrowed_session)
+                    .expect_err("default structural admission rejects materialized depth 129");
+                assert_eq!(
+                    borrowed_error.resource(),
+                    Some(ConversionResource::StructuredDepth)
+                );
+                assert_eq!(borrowed_session.structured_nodes_used(), 0);
+                let mut consuming_session = ConversionSession::new(&policy, limits);
+                let consuming_error = DataConverter::from(value_129.clone())
+                    .into_target_in::<serde_json::Value>(&mut consuming_session)
+                    .expect_err("default structural admission rejects consuming depth 129");
+                assert_eq!(
+                    consuming_error.resource(),
+                    Some(ConversionResource::StructuredDepth)
+                );
+                assert_eq!(consuming_session.structured_nodes_used(), 0);
+            } else {
+                let mut session = ConversionSession::new(&policy, limits);
+                let error = DataConverter::from(text_129.as_str())
+                    .to_in::<serde_json::Value>(&mut session)
+                    .expect_err("the locked JSON text deserializer rejects depth 129");
+                assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+                assert_eq!(error.resource(), None);
+                assert_eq!(
+                    error.json_diagnostic().unwrap().category(),
+                    JsonConversionErrorCategory::Deserialize
+                );
+                assert_eq!(session.structured_nodes_used(), 0);
+                let mut session = ConversionSession::new(&policy, limits);
+                let error = DataConverter::from(text_129.as_str())
+                    .to_in::<DecodeJsonTarget>(&mut session)
+                    .expect_err("custom decode_json uses the locked text deserializer");
+                assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+                assert_eq!(
+                    error.json_diagnostic().unwrap().category(),
+                    JsonConversionErrorCategory::Deserialize
+                );
+                assert_eq!(session.structured_nodes_used(), 0);
+                assert!(
+                    DataConverter::from(&value_129)
+                        .to_with::<serde_json::Value>(&policy, limits)
+                        .is_ok()
+                );
+                assert!(
+                    DataConverter::from(value_129.clone())
+                        .into_target_with::<serde_json::Value>(&policy, limits)
+                        .is_ok()
+                );
+            }
+        }
+    }
+
+    for (make_text, make_value) in [
+        (
+            &text_at_depth as &dyn Fn(usize) -> String,
+            &value_at_depth as &dyn Fn(usize) -> serde_json::Value,
+        ),
+        (&object_text_at_depth, &object_value_at_depth),
+    ] {
+        let text_151 = make_text(151);
+        let value_151 = make_value(151);
+        for limits in [&default_limits, &extended_limits] {
+            let mut text_session = ConversionSession::new(&policy, limits);
+            let text_error = DataConverter::from(text_151.as_str())
+                .to_in::<serde_json::Value>(&mut text_session)
+                .expect_err("structural admission rejects depth 151");
+            assert_eq!(
+                text_error.resource(),
+                Some(ConversionResource::StructuredDepth)
+            );
+            assert_eq!(text_session.structured_nodes_used(), 0);
+            let mut borrowed_session = ConversionSession::new(&policy, limits);
+            let borrowed_error = DataConverter::from(&value_151)
+                .to_in::<serde_json::Value>(&mut borrowed_session)
+                .expect_err("borrowed materialized tree exceeds structural depth");
+            assert_eq!(
+                borrowed_error.resource(),
+                Some(ConversionResource::StructuredDepth)
+            );
+            assert_eq!(borrowed_session.structured_nodes_used(), 0);
+            let mut consuming_session = ConversionSession::new(&policy, limits);
+            let consuming_error = DataConverter::from(value_151.clone())
+                .into_target_in::<serde_json::Value>(&mut consuming_session)
+                .expect_err("consuming materialized tree exceeds structural depth");
+            assert_eq!(
+                consuming_error.resource(),
+                Some(ConversionResource::StructuredDepth)
+            );
+            assert_eq!(consuming_session.structured_nodes_used(), 0);
+            let mut custom_session = ConversionSession::new(&policy, limits);
+            let custom_error = DataConverter::from(text_151.as_str())
+                .to_in::<DecodeJsonTarget>(&mut custom_session)
+                .expect_err("custom decode_json admission rejects depth 151");
+            assert_eq!(
+                custom_error.resource(),
+                Some(ConversionResource::StructuredDepth)
+            );
+            assert_eq!(custom_session.structured_nodes_used(), 0);
+        }
+    }
+
     let text_128 = text_at_depth(128);
     assert!(
         DataConverter::from(text_128.as_str())
-            .to_with::<serde_json::Value>(&policy, &limits)
+            .to_with::<DecodeJsonTarget>(&policy, &extended_limits)
             .is_ok()
     );
-    let object_text_128 = object_text_at_depth(128);
-    let object_result = DataConverter::from(object_text_128.as_str()).to_with::<serde_json::Value>(&policy, &limits);
-    assert!(
-        object_result.is_ok(),
-        "object-root depth 128 should fit: {object_result:?}"
-    );
-    for depth in [128, 129] {
-        let value = value_at_depth(depth);
-        assert!(
-            DataConverter::from(&value)
-                .to_with::<serde_json::Value>(&policy, &limits)
-                .is_ok()
-        );
-        assert!(
-            DataConverter::from(value)
-                .into_target_with::<serde_json::Value>(&policy, &limits)
-                .is_ok()
-        );
-    }
-
     let text_129 = text_at_depth(129);
-    let error = DataConverter::from(text_129.as_str())
-        .to_with::<serde_json::Value>(&policy, &limits)
-        .expect_err("the locked JSON text deserializer rejects this nesting depth");
-    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
-    assert_eq!(error.resource(), None);
-    let object_text_129 = object_text_at_depth(129);
-    let object_error = DataConverter::from(object_text_129.as_str())
-        .to_with::<serde_json::Value>(&policy, &limits)
-        .expect_err("the locked JSON text deserializer rejects this object nesting depth");
-    assert_eq!(object_error.kind(), DataConversionErrorKind::InvalidValue);
-    assert_eq!(object_error.resource(), None);
+    let mut custom_session = ConversionSession::new(&policy, &extended_limits);
     let custom_error = DataConverter::from(text_129.as_str())
-        .to_with::<DecodeJsonTarget>(&policy, &limits)
-        .expect_err("custom decode_json uses the same locked text deserializer");
-    assert_eq!(custom_error.kind(), DataConversionErrorKind::InvalidValue);
-    assert_eq!(custom_error.resource(), None);
-
-    let text_151 = text_at_depth(151);
-    let value_151 = value_at_depth(151);
-    let depth_error = DataConverter::from(text_151.as_str())
-        .to_with::<serde_json::Value>(&policy, &limits)
-        .expect_err("structural admission rejects depth 151");
-    assert_eq!(depth_error.resource(), Some(ConversionResource::StructuredDepth));
-    let borrowed_error = DataConverter::from(&value_151)
-        .to_with::<serde_json::Value>(&policy, &limits)
-        .expect_err("borrowed materialized tree exceeds structural depth");
-    assert_eq!(borrowed_error.resource(), Some(ConversionResource::StructuredDepth));
-    let mut consuming_session = ConversionSession::new(&policy, &limits);
-    let consuming_error = DataConverter::from(value_151.clone())
-        .into_target_in::<serde_json::Value>(&mut consuming_session)
-        .expect_err("consuming materialized tree exceeds structural depth");
-    assert_eq!(consuming_error.resource(), Some(ConversionResource::StructuredDepth));
-    assert_eq!(consuming_session.structured_nodes_used(), 0);
-    let custom_depth_error = DataConverter::from(text_151.as_str())
-        .to_with::<DecodeJsonTarget>(&policy, &limits)
-        .expect_err("custom decode_json enforces structural admission");
-    assert_eq!(custom_depth_error.resource(), Some(ConversionResource::StructuredDepth));
-
-    let decoded = DataConverter::from(text_128.as_str())
-        .to_with::<DecodeJsonTarget>(&policy, &limits)
-        .expect("custom decode_json follows the locked text deserializer boundary");
-    assert!(matches!(decoded.0, serde_json::Value::Array(_)));
-    let mut session = ConversionSession::new(&policy, &limits);
-    let error = DataConverter::from(text_129.as_str())
-        .to_in::<DecodeJsonTarget>(&mut session)
+        .to_in::<DecodeJsonTarget>(&mut custom_session)
         .expect_err("custom text deserialization reports its decoder error");
-    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
-    assert_eq!(session.structured_nodes_used(), 0);
-
-    let mut session = ConversionSession::new(&policy, &limits);
-    let error = DataConverter::from(&value_151)
-        .to_in::<serde_json::Value>(&mut session)
-        .expect_err("borrowed materialized tree exceeds structural depth");
-    assert_eq!(error.resource(), Some(ConversionResource::StructuredDepth));
-    assert_eq!(session.structured_nodes_used(), 0);
+    assert_eq!(custom_error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(custom_session.structured_nodes_used(), 0);
 }
 
 /// Verifies StringMap-to-String rejects a known map size before JSON traversal.

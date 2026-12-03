@@ -466,6 +466,17 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 serde_json = "1.0"
 ```
 
+The default `max_depth` is 128. A depth-129 text value therefore fails
+structural admission with `StructuredDepth` before the JSON deserializer runs.
+If the application should apply the deserializer's own boundary, configure a
+larger structural limit first:
+
+```rust
+let limits = ConversionLimits::builder()
+    .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+    .build();
+```
+
 ```rust
 use qubit_datatype::{
     ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
@@ -508,12 +519,13 @@ depth is one; zero sequence or map limits accept only empty containers.
 Structural depth admission and text deserialization have separate limits. With
 the currently locked `serde_json` dependency, the tested nested-array and
 nested-object target shapes succeed at root-counted depth 128. At depth 129,
-text decoding reports a deserialization error while materialized values remain
-governed by structural admission. At depth 151, both paths report
-`StructuredDepth` when `max_depth` is 150. These numeric text boundaries
-describe this locked dependency and target shapes; they are not universal
-`serde_json` guarantees. A custom target using
-`AdmittedConversion::decode_json` follows the same text deserializer boundary.
+the default `max_depth` of 128 reports `StructuredDepth`; with `max_depth` set
+to 150, materialized values pass structural admission and text decoding reports
+a deserialization error. At depth 151, both paths report `StructuredDepth`
+when `max_depth` is 150. These numeric text boundaries describe this locked
+dependency and target shapes; they are not universal `serde_json` guarantees.
+A custom target using `AdmittedConversion::decode_json` follows the same text
+deserializer boundary after structural admission.
 
 JSON text converted to `serde_json::Value` uses `structured.rs` to deserialize
 through `serde_json`; repeated object keys therefore follow that backend's
