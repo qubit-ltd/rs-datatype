@@ -605,45 +605,48 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
         return Err(invalid_syntax());
     }
 
-    // `time` 0.3.55's RFC 3339 parser normalizes with the panicking
-    // `OffsetDateTime::to_utc` internally. Preflight UTC year-boundary
-    // crossings after validating the local calendar and clock without an offset.
-    if has_numeric_offset && suffix[0] == b'-' {
-        let local_hour = (bytes[11] - b'0') * 10 + (bytes[12] - b'0');
-        let local_minute = (bytes[14] - b'0') * 10 + (bytes[15] - b'0');
-        let offset_hour = (suffix[1] - b'0') * 10 + (suffix[2] - b'0');
-        let offset_minute = (suffix[4] - b'0') * 10 + (suffix[5] - b'0');
-        if offset_hour <= 23 && offset_minute <= 59 {
-            let mut local_text = bytes[..suffix_start].to_vec();
-            local_text.push(b'Z');
-            let local_text = String::from_utf8(local_text).expect("timestamp shape is ASCII");
-            let local = UtcDateTime::parse(&local_text, &Rfc3339).map_err(|_| invalid_syntax())?;
-            let local_seconds = u32::from(local_hour) * 3_600
-                + u32::from(local_minute) * 60
-                + u32::from(bytes[17] - b'0') * 10
-                + u32::from(bytes[18] - b'0');
-            let offset_seconds = u32::from(offset_hour) * 3_600 + u32::from(offset_minute) * 60;
-            if local.year() == 9_999 && &bytes[5..10] == b"12-31" && local_seconds + offset_seconds >= 86_400 {
-                return Err(InvalidValueReason::OutOfRange);
+    // Guard only the two UTC year-edge crossings before `time` 0.3.55's
+    // parser, whose offset normalization can panic at those edges. Validate
+    // the local components first so malformed dates remain syntax errors.
+    if has_numeric_offset && matches!(suffix[0], b'+' | b'-') {
+        let year = u16::from(bytes[0] - b'0') * 1_000
+            + u16::from(bytes[1] - b'0') * 100
+            + u16::from(bytes[2] - b'0') * 10
+            + u16::from(bytes[3] - b'0');
+        let month_number = u8::from(bytes[5] - b'0') * 10 + u8::from(bytes[6] - b'0');
+        let day = u8::from(bytes[8] - b'0') * 10 + u8::from(bytes[9] - b'0');
+        let hour = (bytes[11] - b'0') * 10 + bytes[12] - b'0';
+        let minute = (bytes[14] - b'0') * 10 + bytes[15] - b'0';
+        let second = (bytes[17] - b'0') * 10 + bytes[18] - b'0';
+        let local_components_valid = if let (Ok(month), Ok(_)) = (
+            time::Month::try_from(month_number),
+            Time::from_hms(hour, minute, second),
+        ) {
+            if Date::from_calendar_date(i32::from(year), month, day).is_err() {
+                return Err(invalid_syntax());
             }
-        }
-    }
-    if has_numeric_offset && suffix[0] == b'+' {
-        let local_hour = (bytes[11] - b'0') * 10 + (bytes[12] - b'0');
-        let local_minute = (bytes[14] - b'0') * 10 + (bytes[15] - b'0');
-        let offset_hour = (suffix[1] - b'0') * 10 + (suffix[2] - b'0');
-        let offset_minute = (suffix[4] - b'0') * 10 + (suffix[5] - b'0');
-        if offset_hour <= 23 && offset_minute <= 59 {
-            let mut local_text = bytes[..suffix_start].to_vec();
-            local_text.push(b'Z');
-            let local_text = String::from_utf8(local_text).expect("timestamp shape is ASCII");
-            let local = UtcDateTime::parse(&local_text, &Rfc3339).map_err(|_| invalid_syntax())?;
-            let local_seconds = u32::from(local_hour) * 3_600
-                + u32::from(local_minute) * 60
-                + u32::from(bytes[17] - b'0') * 10
-                + u32::from(bytes[18] - b'0');
+            true
+        } else {
+            false
+        };
+
+        let offset_hour = (suffix[1] - b'0') * 10 + suffix[2] - b'0';
+        let offset_minute = (suffix[4] - b'0') * 10 + suffix[5] - b'0';
+        if local_components_valid && offset_hour <= 23 && offset_minute <= 59 {
+            let local_seconds =
+                u32::from(hour) * 3_600 + u32::from(minute) * 60 + u32::from(second);
             let offset_seconds = u32::from(offset_hour) * 3_600 + u32::from(offset_minute) * 60;
-            if local.year() == 0 && &bytes[5..10] == b"01-01" && local_seconds < offset_seconds {
+            let crosses_upper_year = suffix[0] == b'-'
+                && year == 9_999
+                && month_number == 12
+                && day == 31
+                && local_seconds + offset_seconds >= 86_400;
+            let crosses_lower_year = suffix[0] == b'+'
+                && year == 0
+                && month_number == 1
+                && day == 1
+                && local_seconds < offset_seconds;
+            if crosses_upper_year || crosses_lower_year {
                 return Err(InvalidValueReason::OutOfRange);
             }
         }

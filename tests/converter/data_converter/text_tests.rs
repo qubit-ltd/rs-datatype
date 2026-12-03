@@ -217,6 +217,17 @@ fn test_instant_text_contract_and_entrypoints() {
         "2026-11-30t04:00:00.123456789z",
         "2026-11-30 04:00:00.123456789+01:30",
         "2026-11-30T04:00:00-01:30",
+        "2026-11-30T04:00:00+05:45",
+        "2026-11-30T04:00:00-05:45",
+        "2026-11-30 04:00:00Z",
+        "2026-11-30T04:00:00.1Z",
+        "2026-11-30T04:00:00.12Z",
+        "2026-11-30T04:00:00.123Z",
+        "2026-11-30T04:00:00.1234Z",
+        "2026-11-30T04:00:00.12345Z",
+        "2026-11-30T04:00:00.123456Z",
+        "2026-11-30T04:00:00.1234567Z",
+        "2026-11-30T04:00:00.12345678Z",
     ];
     for text in valid {
         for policy in &profiles {
@@ -236,6 +247,10 @@ fn test_instant_text_contract_and_entrypoints() {
         "2026-11-30T04:00:60Z",
         "2026-11-30T04:00:60.1+01:00",
         "2026-11-30T03:00:60-01:00",
+        "2026-02-30T04:00:00Z",
+        "2026-11-30T04:00:00+24:00",
+        "2026-11-30T04:00:00+00:60",
+        "2026-11-30T04:00:60Z",
     ];
     for text in invalid {
         for policy in &profiles {
@@ -269,6 +284,10 @@ fn test_instant_text_contract_and_entrypoints() {
 
     let upper_overflow = "9999-12-31T23:59:59-01:00";
     let lower_overflow = "0000-01-01T00:00:00+01:00";
+    let minute_overflow = [
+        "9999-12-31T23:59:59-00:01",
+        "0000-01-01T00:00:00+00:01",
+    ];
     let legal_reverse_offsets = ["9999-12-31T23:59:59+01:00", "0000-01-01T00:00:00-01:00"];
     for policy in &profiles {
         for text in legal_reverse_offsets {
@@ -281,7 +300,12 @@ fn test_instant_text_contract_and_entrypoints() {
         }
     }
     for policy in &profiles {
-        for text in [upper_overflow, lower_overflow] {
+        for text in [
+            upper_overflow,
+            lower_overflow,
+            minute_overflow[0],
+            minute_overflow[1],
+        ] {
             for result in [
                 DataConverter::from(text).to_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
                 DataConverter::from(text).into_target_with::<UtcDateTime>(policy, ConversionLimits::default_ref()),
@@ -294,7 +318,12 @@ fn test_instant_text_contract_and_entrypoints() {
         }
     }
     for policy in &profiles {
-        for text in [upper_overflow, lower_overflow] {
+        for text in [
+            upper_overflow,
+            lower_overflow,
+            minute_overflow[0],
+            minute_overflow[1],
+        ] {
             let mut session = ConversionSession::new(policy, ConversionLimits::default_ref());
             let error = DataConverter::from(text)
                 .into_target_in::<UtcDateTime>(&mut session)
@@ -302,6 +331,13 @@ fn test_instant_text_contract_and_entrypoints() {
             assert_eq!(error.reason(), Some(&InvalidValueReason::OutOfRange));
         }
     }
+    let padded_upper_overflow = format!("{upper_overflow}\n");
+    let error = DataConverter::from(padded_upper_overflow.as_str()).to_with::<UtcDateTime>(
+        &ConversionPolicy::env_friendly(),
+        ConversionLimits::default_ref(),
+    )
+        .expect_err("normalized UTC overflow must remain out of range");
+    assert_eq!(error.reason(), Some(&InvalidValueReason::OutOfRange));
 }
 
 #[test]
@@ -774,6 +810,15 @@ fn test_data_converter_temporal_and_complex_conversions() {
 fn test_date_to_string_rejects_non_canonical_years() {
     let date = Date::from_calendar_date(-1, time::Month::January, 1).expect("test date should be valid in time");
     assert_non_canonical_year_rejected(DataConverter::from(date).to::<String>(), DataType::Date);
+    if Date::MAX.year() > 9_999 {
+        let date = Date::from_calendar_date(10_000, time::Month::January, 1)
+            .expect("large date should be valid");
+        assert_eq!(DataConverter::from(date).to::<Date>(), Ok(date));
+        assert_non_canonical_year_rejected(
+            DataConverter::from(date).to::<String>(),
+            DataType::Date,
+        );
+    }
 }
 
 /// Verifies local date-time formatting rejects non-canonical years.
@@ -784,6 +829,16 @@ fn test_datetime_to_string_rejects_non_canonical_years() {
     let date = Date::from_calendar_date(-1, time::Month::January, 1).expect("test date should be valid in time");
     let datetime = PrimitiveDateTime::new(date, time);
     assert_non_canonical_year_rejected(DataConverter::from(datetime).to::<String>(), DataType::DateTime);
+    if Date::MAX.year() > 9_999 {
+        let date = Date::from_calendar_date(10_000, time::Month::January, 1)
+            .expect("large date should be valid");
+        let datetime = PrimitiveDateTime::new(date, time);
+        assert_eq!(DataConverter::from(datetime).to::<PrimitiveDateTime>(), Ok(datetime));
+        assert_non_canonical_year_rejected(
+            DataConverter::from(datetime).to::<String>(),
+            DataType::DateTime,
+        );
+    }
 }
 
 /// Verifies UTC instant formatting rejects non-canonical years.
@@ -795,6 +850,16 @@ fn test_instant_to_string_rejects_non_canonical_years() {
     let datetime = PrimitiveDateTime::new(date, time);
     let instant = datetime.assume_utc().to_utc();
     assert_non_canonical_year_rejected(DataConverter::from(instant).to::<String>(), DataType::Instant);
+    if Date::MAX.year() > 9_999 {
+        let date = Date::from_calendar_date(10_000, time::Month::January, 1)
+            .expect("large date should be valid");
+        let instant = PrimitiveDateTime::new(date, time).assume_utc().to_utc();
+        assert_eq!(DataConverter::from(instant).to::<UtcDateTime>(), Ok(instant));
+        assert_non_canonical_year_rejected(
+            DataConverter::from(instant).to::<String>(),
+            DataType::Instant,
+        );
+    }
 }
 
 /// Verifies consuming String conversion reuses owned storage and still applies
