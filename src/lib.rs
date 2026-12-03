@@ -80,11 +80,15 @@
 //! ```
 //! # #[cfg(feature = "converter")]
 //! # {
-//! use qubit_datatype::{
-//!     ConversionLimits, ConversionOperationLimits, ConversionPolicy,
-//!     ConversionSession, DataConversionErrorKind, DataConversionTarget,
-//!     DataConverter, DataType, DataTypeOf,
-//! };
+//! use qubit_datatype::ConversionLimits;
+//! use qubit_datatype::ConversionOperationLimits;
+//! use qubit_datatype::ConversionPolicy;
+//! use qubit_datatype::ConversionSession;
+//! use qubit_datatype::DataConversionErrorKind;
+//! use qubit_datatype::DataConversionTarget;
+//! use qubit_datatype::DataConverter;
+//! use qubit_datatype::DataType;
+//! use qubit_datatype::DataTypeOf;
 //!
 //! struct CustomBool;
 //! impl DataTypeOf for CustomBool {
