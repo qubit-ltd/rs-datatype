@@ -97,6 +97,12 @@ supported by its parser under all three profiles: `"12_34"`, `"1__2"`,
 `"12_"`, and `"1_2.5"`. The same text is invalid integer syntax for fixed-width
 integer targets and `BigInt`, so those targets return `InvalidSyntax`.
 
+In decimal mantissas, an optional sign belongs at the beginning: `"-.5"` is
+valid, but `".-1"` is rejected. Exponent signs follow the exponent grammar, so
+`"1e-2"` and `"1e+2"` are valid. These rules hold across the strict, lossy, and
+environment-friendly profiles; normalization such as trimming does not move a
+sign into a valid position.
+
 This target-specific behavior preserves the existing `BigDecimal` parser
 compatibility while keeping integer syntax explicit. Choosing `lossy()` or
 `env_friendly()` does not change which numeric spellings each target parser

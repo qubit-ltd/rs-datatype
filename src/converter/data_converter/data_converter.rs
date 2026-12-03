@@ -77,6 +77,9 @@ macro_rules! data_converter_data_type_match {
 /// `"12_34"`, `"1__2"`, `"12_"`, and `"1_2.5"`, under strict, lossy, and
 /// environment-friendly profiles. Fixed-width integer targets and `BigInt`
 /// reject these underscore spellings, but accept decimal and exponent notation.
+/// In decimal mantissas, a sign is allowed only before the mantissa digits;
+/// for example, `"-.5"` is valid while `".-1"` is invalid. A sign after `e`
+/// or `E` follows the exponent grammar, so `"1e-2"` and `"1e+2"` are valid.
 /// Acceptance depends on the fractional-to-integer policy and the target
 /// range: exact integral values are accepted by the strict profile, while
 /// truncation requires an explicit policy. Successful conversion is not an

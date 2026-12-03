@@ -63,14 +63,12 @@ fn test_decimal_text_sign_and_underscore_syntax_across_policies() {
     let policies = [
         ConversionPolicy::strict(),
         ConversionPolicy::lossy(),
-        ConversionPolicy::builder()
-            .numeric_policy(NumericConversionPolicy::env_friendly())
-            .build(),
+        ConversionPolicy::env_friendly(),
     ];
     let limits = ConversionLimits::default();
 
     for policy in &policies {
-        for text in [".-1", ".+1", ".-1e2"] {
+        for text in [".-1", ".+1", ".-1e2", " .-1 "] {
             for error in [
                 DataConverter::from(text)
                     .to_with::<BigDecimal>(policy, &limits)
