@@ -18,7 +18,9 @@ use proptest::strategy::Just;
 use proptest::strategy::Strategy;
 use qubit_datatype::BlankStringPolicy;
 use qubit_datatype::ConversionLimits;
+use qubit_datatype::ConversionOperationLimits;
 use qubit_datatype::ConversionPolicy;
+use qubit_datatype::ConversionSession;
 use qubit_datatype::ConversionResource;
 use qubit_datatype::DataConverter;
 use qubit_datatype::DataType;
@@ -613,6 +615,102 @@ fn test_data_converter_duration_rejects_unrepresentable_counts() {
             Err(conversion_error) if matches!(conversion_error.reason(), Some(InvalidValueReason::OutOfRange)),
         ));
     }
+}
+
+/// Duration text output rejects rounded unit counts that cannot be parsed
+/// back into `Duration`.
+#[test]
+fn test_data_converter_duration_max_text_rounding_is_representable() {
+    let cases = [
+        (DurationUnit::Nanoseconds, true),
+        (DurationUnit::Microseconds, false),
+        (DurationUnit::Milliseconds, false),
+        (DurationUnit::Seconds, false),
+    ];
+
+    for (unit, representable) in cases {
+        let policy = ConversionPolicy::builder()
+            .duration_policy(
+                DurationConversionPolicy::builder()
+                    .output_unit(unit)
+                    .rounding_policy(DurationRoundingPolicy::HalfUp)
+                    .build(),
+            )
+            .build();
+        let borrowed = DataConverter::from(Duration::MAX)
+            .to_with::<String>(&policy, ConversionLimits::default_ref());
+        if representable {
+            let text = borrowed.expect("nanosecond maximum should remain representable");
+            let parsed = DataConverter::from(text.as_str())
+                .to_with::<Duration>(&policy, ConversionLimits::default_ref())
+                .expect("formatted maximum should parse");
+            assert_eq!(parsed, Duration::MAX);
+        } else {
+            let error = borrowed.expect_err("rounded unit count must not exceed Duration::MAX");
+            assert_eq!(error.reason(), Some(&InvalidValueReason::OutOfRange));
+            assert_eq!(error.from_type(), Some(DataType::Duration));
+            assert_eq!(error.to_type(), DataType::String);
+            let consumed = DataConverter::from(Duration::MAX)
+                .into_target_with::<String>(&policy, ConversionLimits::default_ref())
+                .expect_err("consuming output must reject the same overflow");
+            assert_eq!(consumed.reason(), Some(&InvalidValueReason::OutOfRange));
+        }
+    }
+
+    // Before the range check, lossy milliseconds formatted this duration as
+    // `18446744073709551616000ms`, which the duration parser cannot represent.
+    let lossy = ConversionPolicy::lossy();
+    let legacy_ms = DataConverter::from(Duration::MAX)
+        .to_with::<String>(&lossy, ConversionLimits::default_ref())
+        .expect_err("legacy rounded milliseconds exceed Duration::MAX");
+    assert_eq!(legacy_ms.reason(), Some(&InvalidValueReason::OutOfRange));
+    assert_eq!(
+        DataConverter::from("18446744073709551616000ms")
+            .to::<Duration>()
+            .expect_err("legacy millisecond text cannot be read back")
+            .reason(),
+        Some(&InvalidValueReason::OutOfRange),
+    );
+
+    let exact_policy = ConversionPolicy::builder()
+        .duration_policy(
+            DurationConversionPolicy::builder()
+                .output_unit(DurationUnit::Seconds)
+                .rounding_policy(DurationRoundingPolicy::Reject)
+                .build(),
+        )
+        .build();
+    let exact = Duration::from_secs(7);
+    let text = DataConverter::from(exact)
+        .to_with::<String>(&exact_policy, ConversionLimits::default_ref())
+        .expect("exact duration should format through a borrowed source");
+    assert_eq!(
+        DataConverter::from(text.as_str()).to::<Duration>(),
+        Ok(exact),
+    );
+    let consumed_text = DataConverter::from(exact)
+        .into_target_with::<String>(&exact_policy, ConversionLimits::default_ref())
+        .expect("consumed output should format successfully");
+    assert_eq!(
+        DataConverter::from(consumed_text).into_target::<Duration>(),
+        Ok(exact),
+    );
+
+    let no_output = ConversionLimits::builder()
+        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(0).build())
+        .build();
+    let overflow_before_budget = DataConverter::from(Duration::MAX)
+        .to_with::<String>(&lossy, &no_output)
+        .expect_err("range error should precede output-budget writes");
+    assert_eq!(
+        overflow_before_budget.reason(),
+        Some(&InvalidValueReason::OutOfRange),
+    );
+    let mut session = ConversionSession::new(&lossy, &no_output);
+    let _ = DataConverter::from(Duration::MAX)
+        .to_in::<String>(&mut session)
+        .expect_err("range failure must leave the output budget untouched");
+    assert_eq!(session.output_bytes_used(), 0);
 }
 
 /// Tests arbitrary-precision counts beyond `u128` are out of range.
