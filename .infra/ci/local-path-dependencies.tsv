@@ -1,3 +1,3 @@
 # Exact infrastructure source candidates used by local and workflow CI entrypoints.
 ../../rust-infra/rs-infra-tools	https://github.com/qubit-ltd/rs-infra-tools.git	67a23c2fdbaf1f8cbb27a182d0a41edf9492456a
-../../rust-infra/rs-infra-ci	https://github.com/qubit-ltd/rs-infra-ci.git	c7cb66a68ad57f6829ec0602d0cb7af9a82d64a5
+../../rust-infra/rs-infra-ci	https://github.com/qubit-ltd/rs-infra-ci.git	502ced8bd5074c05ca3b96f197905c8cf4756f43
