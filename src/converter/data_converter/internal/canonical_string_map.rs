@@ -9,11 +9,15 @@
 
 use std::collections::HashMap;
 
+#[cfg(feature = "json")]
 use serde::Serialize;
+#[cfg(feature = "json")]
 use serde::Serializer;
+#[cfg(feature = "json")]
 use serde::ser::SerializeMap;
 
 /// Borrows a string map and serializes its entries in lexicographic key order.
+#[cfg(feature = "json")]
 pub(in crate::converter::data_converter) struct CanonicalStringMap<'a> {
     /// String map whose entries are serialized in canonical order.
     pub(in crate::converter::data_converter) value: &'a HashMap<String, String>,
@@ -37,6 +41,7 @@ pub(in crate::converter::data_converter) fn sorted_string_map_entries(
     entries
 }
 
+#[cfg(feature = "json")]
 impl Serialize for CanonicalStringMap<'_> {
     /// Serializes map entries in lexicographic key order.
     ///

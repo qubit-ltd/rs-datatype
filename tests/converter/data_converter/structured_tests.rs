@@ -386,11 +386,7 @@ fn test_string_map_budget_error_is_order_independent() {
     };
 
     let node_and_payload_limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_text_bytes(4)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_text_bytes(4).build())
         .operation_limits(
             ConversionOperationLimits::builder()
                 .max_structured_nodes(1)
@@ -423,11 +419,7 @@ fn test_string_map_budget_error_is_order_independent() {
     );
 
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_text_bytes(15)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_text_bytes(15).build())
         .operation_limits(
             ConversionOperationLimits::builder()
                 .max_structured_nodes(3)
@@ -466,13 +458,8 @@ fn test_string_map_budget_error_is_order_independent() {
                 .to_in::<StringMapTarget>(&mut session)
                 .map(|_| ()),
         };
-        let error = result.expect_err(&format!(
-            "StringMap API {target} must use shared structure admission"
-        ));
-        assert_eq!(
-            error.resource(),
-            Some(ConversionResource::StructuredPayloadBytes)
-        );
+        let error = result.expect_err(&format!("StringMap API {target} must use shared structure admission"));
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
         assert_eq!(error.configured_limit(), Some(4));
         assert_eq!(error.observed_lower_bound(), None);
         assert_eq!(error.requested(), Some(5));
@@ -494,10 +481,7 @@ fn test_string_map_budget_error_is_order_independent() {
     let error = DataConverter::from(text)
         .to_in::<HashMap<String, String>>(&mut session)
         .expect_err("parsed map exceeds the payload limit");
-    assert_eq!(
-        error.resource(),
-        Some(ConversionResource::StructuredPayloadBytes)
-    );
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
     assert_eq!(error.configured_limit(), Some(4));
     assert_eq!(error.observed_lower_bound(), None);
     assert_eq!(error.requested(), Some(5));

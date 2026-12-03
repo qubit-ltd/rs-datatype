@@ -194,13 +194,12 @@ where
                     return Err(DataListConversionError::new(index, source));
                 }
             };
-            if index == 0 {
-                if capacity > 0
-                    && std::mem::size_of::<T>() > 0
-                    && capacity <= (64 * 1024) / std::mem::size_of::<T>()
-                {
-                    let _ = converted.try_reserve_exact(capacity);
-                }
+            if index == 0
+                && capacity > 0
+                && std::mem::size_of::<T>() > 0
+                && capacity <= (64 * 1024) / std::mem::size_of::<T>()
+            {
+                let _ = converted.try_reserve_exact(capacity);
             }
             converted.push(value);
         }

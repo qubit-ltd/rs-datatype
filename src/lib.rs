@@ -34,7 +34,7 @@
 //! This capability matrix describes built-in targets only. Each conversion
 //! session admits the source and checks its item budget before dispatch; a
 //! built-in `Unset` source returns `Missing` before dispatch. Custom targets
-//! implement [`DataConversionTarget`] and may accept pairs absent from the
+//! implement `DataConversionTarget` and may accept pairs absent from the
 //! built-in matrix. Other built-in pairs return
 //! `DataConversionErrorKind::Unsupported`, and conversions are not chained
 //! implicitly.
@@ -66,8 +66,8 @@
 //! independently. Literal matches take precedence over length checks. An
 //! unmatched value is then checked against the text length limit, integer
 //! lexical syntax, and `BooleanNumericPolicy` (which defaults to
-//! `ZeroOrOne`). Set it to `Reject` to accept literals only. By default, Duration
-//! text rejects omitted suffixes and accepts
+//! `ZeroOrOne`). Set it to `Reject` to accept literals only. By default,
+//! Duration text rejects omitted suffixes and accepts
 //! `[0-9]+(ns|us|µs|μs|ms|s|min|h|d)`. Strict mode accepts all three
 //! microsecond spellings; lenient mode additionally accepts `m` for minutes.
 //!
@@ -119,7 +119,6 @@
 //! );
 //! # }
 //! ```
-//!
 
 //! With `converter`, Boolean literals are matched before integer fallback.
 //!

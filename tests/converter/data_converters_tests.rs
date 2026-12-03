@@ -40,7 +40,8 @@ fn test_data_converters_ignore_inflated_size_hint() {
     assert_eq!(converted, vec![42]);
 }
 
-/// Verifies trusted capacity remains an allocation hint for oversized ZST sources.
+/// Verifies trusted capacity remains an allocation hint for oversized ZST
+/// sources.
 #[test]
 fn test_trusted_batch_capacity_overflow_is_a_hint() {
     thread_local! {
@@ -86,20 +87,14 @@ fn test_trusted_batch_capacity_overflow_is_a_hint() {
         CONVERSIONS.with(|count| count.set(0));
         let policy = ConversionPolicy::default();
         let limits = ConversionLimits::builder()
-            .operation_limits(
-                ConversionOperationLimits::builder()
-                    .max_items(u64::MAX)
-                    .build(),
-            )
+            .operation_limits(ConversionOperationLimits::builder().max_items(u64::MAX).build())
             .build();
         let mut session = ConversionSession::new(&policy, &limits);
         let error = convert(&mut session).expect_err("second source conversion must fail");
         assert_eq!(error.source_index(), 1);
         CONVERSIONS.with(|count| assert_eq!(count.get(), 2));
     };
-    run(&|session| {
-        DataConverters::from(Vec::from(VALUES)).to_vec_in(session)
-    });
+    run(&|session| DataConverters::from(Vec::from(VALUES)).to_vec_in(session));
 
     let values = Vec::from(VALUES);
     assert_eq!(values.len(), SOURCE_LEN);

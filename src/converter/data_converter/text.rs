@@ -613,8 +613,8 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
             + u16::from(bytes[1] - b'0') * 100
             + u16::from(bytes[2] - b'0') * 10
             + u16::from(bytes[3] - b'0');
-        let month_number = u8::from(bytes[5] - b'0') * 10 + u8::from(bytes[6] - b'0');
-        let day = u8::from(bytes[8] - b'0') * 10 + u8::from(bytes[9] - b'0');
+        let month_number = (bytes[5] - b'0') * 10 + (bytes[6] - b'0');
+        let day = (bytes[8] - b'0') * 10 + (bytes[9] - b'0');
         let hour = (bytes[11] - b'0') * 10 + bytes[12] - b'0';
         let minute = (bytes[14] - b'0') * 10 + bytes[15] - b'0';
         let second = (bytes[17] - b'0') * 10 + bytes[18] - b'0';
@@ -633,19 +633,15 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
         let offset_hour = (suffix[1] - b'0') * 10 + suffix[2] - b'0';
         let offset_minute = (suffix[4] - b'0') * 10 + suffix[5] - b'0';
         if local_components_valid && offset_hour <= 23 && offset_minute <= 59 {
-            let local_seconds =
-                u32::from(hour) * 3_600 + u32::from(minute) * 60 + u32::from(second);
+            let local_seconds = u32::from(hour) * 3_600 + u32::from(minute) * 60 + u32::from(second);
             let offset_seconds = u32::from(offset_hour) * 3_600 + u32::from(offset_minute) * 60;
             let crosses_upper_year = suffix[0] == b'-'
                 && year == 9_999
                 && month_number == 12
                 && day == 31
                 && local_seconds + offset_seconds >= 86_400;
-            let crosses_lower_year = suffix[0] == b'+'
-                && year == 0
-                && month_number == 1
-                && day == 1
-                && local_seconds < offset_seconds;
+            let crosses_lower_year =
+                suffix[0] == b'+' && year == 0 && month_number == 1 && day == 1 && local_seconds < offset_seconds;
             if crosses_upper_year || crosses_lower_year {
                 return Err(InvalidValueReason::OutOfRange);
             }

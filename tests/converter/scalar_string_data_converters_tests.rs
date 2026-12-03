@@ -193,7 +193,8 @@ fn test_scalar_string_data_converters_to_vec_with_rejects_empty_item() {
     );
 }
 
-/// Verifies scalar batch failures stop conversion and drop the successful prefix.
+/// Verifies scalar batch failures stop conversion and drop the successful
+/// prefix.
 #[test]
 fn test_scalar_batch_stops_and_drops_successful_prefix() {
     use std::cell::Cell;
@@ -250,21 +251,9 @@ fn test_scalar_batch_stops_and_drops_successful_prefix() {
         .to_vec_in::<Counted>(&mut split_session)
         .expect_err("empty second item should stop scalar conversion");
     assert_eq!(split_error.source_index(), 1);
-    assert_eq!(
-        CONVERSIONS.with(Cell::get),
-        1,
-        "empty items are not converted"
-    );
-    assert_eq!(
-        DROPS.with(Cell::get),
-        1,
-        "successful prefix must be dropped once"
-    );
-    assert_eq!(
-        split_session.items_used(),
-        1,
-        "split failure is not admitted"
-    );
+    assert_eq!(CONVERSIONS.with(Cell::get), 1, "empty items are not converted");
+    assert_eq!(DROPS.with(Cell::get), 1, "successful prefix must be dropped once");
+    assert_eq!(split_session.items_used(), 1, "split failure is not admitted");
     assert_eq!(
         split_session.input_bytes_used(),
         4,
@@ -278,16 +267,8 @@ fn test_scalar_batch_stops_and_drops_successful_prefix() {
         .to_vec_in::<Counted>(&mut conversion_session)
         .expect_err("custom target should reject the second item");
     assert_eq!(conversion_error.source_index(), 1);
-    assert_eq!(
-        CONVERSIONS.with(Cell::get),
-        2,
-        "tail item must remain unconverted"
-    );
-    assert_eq!(
-        DROPS.with(Cell::get),
-        1,
-        "successful prefix must be dropped once"
-    );
+    assert_eq!(CONVERSIONS.with(Cell::get), 2, "tail item must remain unconverted");
+    assert_eq!(DROPS.with(Cell::get), 1, "successful prefix must be dropped once");
     assert_eq!(
         conversion_session.items_used(),
         2,
