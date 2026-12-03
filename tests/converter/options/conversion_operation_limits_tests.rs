@@ -19,11 +19,13 @@ fn test_conversion_operation_limits_resource_fields_have_non_max_names() {
         .as_object()
         .expect("operation limits should serialize as an object");
 
+    let mut keys = object.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
     assert_eq!(
-        object.keys().map(String::as_str).collect::<Vec<_>>(),
+        keys,
         [
-            "items",
             "input_bytes",
+            "items",
             "output_bytes",
             "structured_nodes",
             "structured_payload_bytes",

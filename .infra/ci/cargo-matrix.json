@@ -98,6 +98,12 @@
       "features": ["converter", "json"]
     },
     {
+      "name": "converter-json-preserve-order",
+      "commands": ["check", "test", "doc"],
+      "defaultFeatures": false,
+      "features": ["converter", "json", "serde_json/preserve_order"]
+    },
+    {
       "name": "all",
       "commands": ["check", "test", "doc", "clippy"],
       "allFeatures": true

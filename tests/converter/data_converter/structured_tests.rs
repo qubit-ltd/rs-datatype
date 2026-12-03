@@ -509,6 +509,23 @@ fn test_json_tree_string_map_budget_follows_object_insertion_order_and_rolls_bac
         for key in entries {
             object.insert(key.to_owned(), serde_json::Value::String(String::new()));
         }
+        let iteration_keys = object.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(iteration_keys.len(), 2);
+        let first_key_len = iteration_keys[0].len() as u64;
+        let second_key_len = iteration_keys[1].len() as u64;
+        let mut remaining = 1;
+        let rejected_key_len = iteration_keys
+            .iter()
+            .map(|key| key.len() as u64)
+            .find(|key_len| {
+                if *key_len > remaining {
+                    true
+                } else {
+                    remaining -= key_len;
+                    false
+                }
+            })
+            .expect("the one-byte payload budget must reject one map key");
         let json = serde_json::Value::Object(object);
 
         let node_limits = ConversionLimits::builder()
@@ -533,12 +550,26 @@ fn test_json_tree_string_map_budget_follows_object_insertion_order_and_rolls_bac
         let mut session = ConversionSession::new(&policy, &payload_limits);
         let error = DataConverter::from(&json)
             .to_in::<serde_json::Value>(&mut session)
-            .expect_err("three-byte key exceeds payload limit");
+            .expect_err("the first key that exceeds the remaining payload limit is rejected");
         assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
-        assert_eq!(error.requested(), Some(3));
-        assert_eq!(error.remaining(), Some(if reverse { 1 } else { 0 }));
+        assert_eq!(error.requested(), Some(rejected_key_len));
+        assert_eq!(error.remaining(), Some(remaining));
         assert_eq!(session.structured_nodes_used(), 0);
         assert_eq!(session.structured_payload_bytes_used(), 0);
+
+        let forward_limits = ConversionLimits::builder()
+            .operation_limits(
+                ConversionOperationLimits::builder()
+                    .max_structured_payload_bytes(first_key_len + second_key_len)
+                    .build(),
+            )
+            .build();
+        let mut session = ConversionSession::new(&policy, &forward_limits);
+        DataConverter::from(&json)
+            .to_in::<serde_json::Value>(&mut session)
+            .expect("forward traversal with enough payload budget should succeed");
+        assert_eq!(session.structured_nodes_used(), 3);
+        assert_eq!(session.structured_payload_bytes_used(), first_key_len + second_key_len);
     }
 }
 
@@ -878,6 +909,28 @@ fn test_data_converter_consuming_string_map_to_json_orders_keys() {
     let converted = DataConverter::from(source)
         .into_target::<serde_json::Value>()
         .expect("owned string map should convert to JSON");
+
+    assert_eq!(
+        converted.to_string(),
+        r#"{"alpha":"first","beta":"second","omega":"middle","zeta":"last"}"#,
+    );
+}
+
+/// Verifies borrowed StringMap-to-JSON conversion emits object members in
+/// canonical key order.
+#[test]
+#[cfg(feature = "json")]
+fn test_data_converter_borrowed_string_map_to_json_orders_keys() {
+    let source = HashMap::from([
+        ("zeta".to_owned(), "last".to_owned()),
+        ("alpha".to_owned(), "first".to_owned()),
+        ("omega".to_owned(), "middle".to_owned()),
+        ("beta".to_owned(), "second".to_owned()),
+    ]);
+
+    let converted = DataConverter::from(&source)
+        .to::<serde_json::Value>()
+        .expect("borrowed string map should convert to JSON");
 
     assert_eq!(
         converted.to_string(),
