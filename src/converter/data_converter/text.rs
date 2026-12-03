@@ -8,6 +8,8 @@
 //! Textual and temporal conversion implementations.
 
 use std::borrow::Cow;
+#[cfg(feature = "time")]
+use std::str;
 
 #[cfg(feature = "time")]
 use time::Date;
@@ -42,24 +44,27 @@ use crate::converter::DataFormat;
 use crate::converter::InvalidValueReason;
 use crate::datatype::DataType;
 
-/// Formats a UTC instant as canonical RFC 3339 text with a `+00:00` offset.
-///
-/// Fractional seconds are included only when nonzero, with nanosecond
-/// precision preserved.
+/// Renders temporal text into bounded stack storage before budget admission.
 ///
 /// # Parameters
 ///
-/// * `value` - UTC instant to format.
+/// * `context` - Conversion context that admits and accounts for final text.
+/// * `render` - Formatter that fills the provided byte buffer and returns its
+///   initialized length.
+///
+/// # Panics
+///
+/// Panics only if the fixed canonical temporal format exceeds its proven
+/// 35-byte maximum or produces invalid UTF-8.
 #[cfg(feature = "time")]
-fn format_utc_instant(value: UtcDateTime) -> String {
-    let format = if value.nanosecond() == 0 {
-        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]")
-    } else {
-        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]")
-    };
-    let mut output = value.format(format).expect("UTC instant format is valid");
-    output.push_str("+00:00");
-    output
+fn write_temporal_text(
+    context: &mut ConversionContext<'_, '_>,
+    render: impl FnOnce(&mut [u8]) -> usize,
+) -> Result<String, DataConversionError> {
+    let mut buffer = [0_u8; 35];
+    let length = render(&mut buffer);
+    let text = str::from_utf8(&buffer[..length]).expect("time format produces valid UTF-8");
+    context.write_string(|writer| writer.write_str(text))
 }
 
 /// Rejects temporal years outside the canonical four-digit range.
@@ -74,7 +79,10 @@ fn format_utc_instant(value: UtcDateTime) -> String {
 /// Returns an out-of-range conversion error when `year` is outside `0..=9999`.
 #[cfg(feature = "time")]
 #[inline]
-fn validate_canonical_temporal_year(source: &DataConverter<'_>, year: i32) -> Result<(), DataConversionError> {
+fn validate_canonical_temporal_year(
+    source: &DataConverter<'_>,
+    year: i32,
+) -> Result<(), DataConversionError> {
     if (0..=9_999).contains(&year) {
         Ok(())
     } else {
@@ -272,19 +280,19 @@ impl BuiltinDataConversionTarget for String {
         if is_display_source(source) {
             #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
             check_big_number_output(source, context)?;
-            return context.write_string(|writer| format_display_source(source, writer).map(|_| ()));
+            return context
+                .write_string(|writer| format_display_source(source, writer).map(|_| ()));
         }
         match source {
             DataConverter::Unset(_) => Err(source.missing(DataType::String)),
             #[cfg(feature = "time")]
             DataConverter::Date(value) => {
                 validate_canonical_temporal_year(source, value.year())?;
-                context.write_string(|writer| {
-                    writer.write_str(
-                        &value
-                            .format(format_description!("[year]-[month]-[day]"))
-                            .expect("date format is valid"),
-                    )
+                write_temporal_text(context, |buffer| {
+                    let mut output = &mut buffer[..];
+                    value
+                        .format_into(&mut output, format_description!("[year]-[month]-[day]"))
+                        .expect("date format is valid")
                 })
             }
             #[cfg(feature = "time")]
@@ -294,24 +302,46 @@ impl BuiltinDataConversionTarget for String {
                 } else {
                     format_description!("[hour]:[minute]:[second].[subsecond]")
                 };
-                context.write_string(|writer| writer.write_str(&value.format(format).expect("time format is valid")))
+                write_temporal_text(context, |buffer| {
+                    let mut output = &mut buffer[..];
+                    value
+                        .format_into(&mut output, format)
+                        .expect("time format is valid")
+                })
             }
             #[cfg(feature = "time")]
             DataConverter::DateTime(value) => {
                 validate_canonical_temporal_year(source, value.year())?;
-                context.write_string(|writer| {
+                write_temporal_text(context, |buffer| {
                     let format = if value.nanosecond() == 0 {
                         format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]")
                     } else {
-                        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]")
+                        format_description!(
+                            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]"
+                        )
                     };
-                    writer.write_str(&value.format(format).expect("datetime format is valid"))
+                    let mut output = &mut buffer[..];
+                    value
+                        .format_into(&mut output, format)
+                        .expect("datetime format is valid")
                 })
             }
             #[cfg(feature = "time")]
             DataConverter::Instant(value) => {
                 validate_canonical_temporal_year(source, value.year())?;
-                context.write_string(|writer| writer.write_str(&format_utc_instant(*value)))
+                let format = if value.nanosecond() == 0 {
+                    format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]+00:00")
+                } else {
+                    format_description!(
+                        "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]+00:00"
+                    )
+                };
+                write_temporal_text(context, |buffer| {
+                    let mut output = &mut buffer[..];
+                    value
+                        .format_into(&mut output, format)
+                        .expect("UTC instant format is valid")
+                })
             }
             DataConverter::Duration(value) => {
                 let (units, suffix) = duration_text_parts(*value, options)?;
@@ -328,7 +358,11 @@ impl BuiltinDataConversionTarget for String {
                     .max_map_entries_limit()
                     .check_usize(value.len())
                     .map_err(|error| {
-                        DataConversionError::measured_limit(source.data_type(), DataType::String, error)
+                        DataConversionError::measured_limit(
+                            source.data_type(),
+                            DataType::String,
+                            error,
+                        )
                     })?;
                 context
                     .encode_json(&CanonicalStringMap { value })
@@ -367,7 +401,9 @@ impl BuiltinDataConversionTarget for String {
         #[cfg(feature = "url")]
         if let DataConverter::Url(value) = source {
             return match value {
-                Cow::Borrowed(value) => context.write_string(|writer| writer.write_str(value.as_str())),
+                Cow::Borrowed(value) => {
+                    context.write_string(|writer| writer.write_str(value.as_str()))
+                }
                 Cow::Owned(value) => {
                     context.admit_output_bytes(value.as_str().len())?;
                     Ok(value.into())
@@ -511,7 +547,9 @@ fn parse_time(value: &str) -> Option<Time> {
         .map_or((value, None), |(whole, fraction)| (whole, Some(fraction)));
     if !has_canonical_time_shape(whole)
         || fraction.is_some_and(|fraction| {
-            fraction.is_empty() || fraction.len() > 9 || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+            fraction.is_empty()
+                || fraction.len() > 9
+                || !fraction.bytes().all(|byte| byte.is_ascii_digit())
         })
     {
         return None;
@@ -626,7 +664,9 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
         std::str::from_utf8(&buffer[..bytes.len()]).expect("timestamp shape is ASCII")
     };
     let parsed = time::OffsetDateTime::parse(canonical, &Rfc3339).map_err(|_| invalid_syntax())?;
-    let utc = parsed.checked_to_utc().ok_or(InvalidValueReason::OutOfRange)?;
+    let utc = parsed
+        .checked_to_utc()
+        .ok_or(InvalidValueReason::OutOfRange)?;
     if !(0..=9_999).contains(&utc.year()) {
         return Err(InvalidValueReason::OutOfRange);
     }
@@ -636,7 +676,13 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
 #[cfg(feature = "time")]
 impl_text_or_copy_target!(Date, Date, DataType::Date, "YYYY-MM-DD", parse_date);
 #[cfg(feature = "time")]
-impl_text_or_copy_target!(Time, Time, DataType::Time, "HH:MM:SS[.fraction]", parse_time);
+impl_text_or_copy_target!(
+    Time,
+    Time,
+    DataType::Time,
+    "HH:MM:SS[.fraction]",
+    parse_time
+);
 #[cfg(feature = "time")]
 impl_text_or_copy_target!(
     PrimitiveDateTime,
@@ -713,7 +759,12 @@ impl BuiltinDataConversionTarget for Url {
             DataConverter::Url(value) => Ok(value.as_ref().clone()),
             DataConverter::String(value) => {
                 let value = normalize(value, options, DataType::Url)?;
-                check_structured_text_limit(value, DataType::String, DataType::Url, limits.structured())?;
+                check_structured_text_limit(
+                    value,
+                    DataType::String,
+                    DataType::Url,
+                    limits.structured(),
+                )?;
                 match Url::parse(value) {
                     Ok(value) => Ok(value),
                     Err(_) => Err(source.invalid(

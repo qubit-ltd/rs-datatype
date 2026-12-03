@@ -46,6 +46,7 @@ struct TrackingAllocator;
 
 thread_local! {
     static MAX_ALLOCATION: Cell<Option<usize>> = const { Cell::new(None) };
+    static ALLOCATION_COUNT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// Records a requested allocation size without allocating or panicking during
@@ -54,6 +55,11 @@ fn record_allocation(size: usize) {
     let _ = MAX_ALLOCATION.try_with(|maximum| {
         if let Some(previous) = maximum.get() {
             maximum.set(Some(previous.max(size)));
+        }
+    });
+    let _ = ALLOCATION_COUNT.try_with(|count| {
+        if let Some(previous) = count.get() {
+            count.set(Some(previous + 1));
         }
     });
 }
@@ -101,8 +107,9 @@ fn assert_large_scale_fraction_rejection<T: DataConversionTarget>() {
     let limits = ConversionLimits::default();
     for scale in [20_u32, 37] {
         for negative in [false, true] {
-            let magnitude =
-                (BigInt::from(1_u8) << 1_000_000_usize) * BigInt::from(10_u8).pow(scale) + BigInt::from(1_u8);
+            let magnitude = (BigInt::from(1_u8) << 1_000_000_usize)
+                * BigInt::from(10_u8).pow(scale)
+                + BigInt::from(1_u8);
             let coefficient = if negative { -magnitude } else { magnitude };
             let decimal = BigDecimal::new(coefficient, i64::from(scale));
             for owned in [false, true] {
@@ -176,7 +183,10 @@ fn test_batch_rejection_does_not_preallocate_target_slots() {
             assert_eq!(session.items_used(), 1);
             assert_eq!(session.input_bytes_used(), expected_input);
             assert_eq!(session.output_bytes_used(), 0);
-            assert!(maximum < 4096, "adapter {adapter} allocated {maximum} bytes");
+            assert!(
+                maximum < 4096,
+                "adapter {adapter} allocated {maximum} bytes"
+            );
         }
     }
 }
@@ -187,6 +197,7 @@ struct MeasurementGuard;
 impl Drop for MeasurementGuard {
     fn drop(&mut self) {
         MAX_ALLOCATION.with(|maximum| maximum.set(None));
+        ALLOCATION_COUNT.with(|count| count.set(None));
     }
 }
 
@@ -194,6 +205,7 @@ impl Drop for MeasurementGuard {
 /// Input setup and result assertions must occur outside this non-nested scope.
 fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     MAX_ALLOCATION.with(|maximum| maximum.set(Some(0)));
+    ALLOCATION_COUNT.with(|count| count.set(Some(0)));
     let guard = MeasurementGuard;
     let result = operation();
     let maximum = MAX_ALLOCATION.with(|maximum| maximum.get().unwrap_or(0));
@@ -201,11 +213,136 @@ fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     (result, maximum)
 }
 
+/// Measures allocation requests with the existing thread-local guard.
+fn measure_with_count<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
+    MAX_ALLOCATION.with(|maximum| maximum.set(Some(0)));
+    ALLOCATION_COUNT.with(|count| count.set(Some(0)));
+    let guard = MeasurementGuard;
+    let result = operation();
+    let maximum = MAX_ALLOCATION.with(|maximum| maximum.get().unwrap_or(0));
+    let count = ALLOCATION_COUNT.with(|count| count.get().unwrap_or(0));
+    drop(guard);
+    (result, maximum, count)
+}
+
 /// Creates a small output budget before measuring conversion allocations.
 fn output_limits() -> ConversionLimits {
     ConversionLimits::builder()
-        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(8).build())
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_output_bytes(8)
+                .build(),
+        )
         .build()
+}
+
+/// Temporal output checks budget the complete canonical text before allocating.
+#[cfg(feature = "time")]
+#[test]
+fn test_temporal_string_output_allocation_and_budget() {
+    use qubit_datatype::DataConversionErrorKind;
+    use time::Month;
+
+    let date = time::Date::from_calendar_date(2026, Month::December, 3).expect("valid test date");
+    let fractional_time =
+        time::Time::from_hms_nano(10, 15, 30, 123_456_789).expect("valid test time");
+    let whole_time = time::Time::from_hms(10, 15, 30).expect("valid test time");
+    let trailing_zero_time =
+        time::Time::from_hms_nano(10, 15, 30, 123_400_000).expect("valid test time");
+    let cases = [
+        (DataConverter::from(date), "2026-12-03"),
+        (DataConverter::from(fractional_time), "10:15:30.123456789"),
+        (DataConverter::from(whole_time), "10:15:30"),
+        (DataConverter::from(trailing_zero_time), "10:15:30.1234"),
+        (
+            DataConverter::from(time::PrimitiveDateTime::new(date, fractional_time)),
+            "2026-12-03T10:15:30.123456789",
+        ),
+        (
+            DataConverter::from(time::PrimitiveDateTime::new(date, whole_time)),
+            "2026-12-03T10:15:30",
+        ),
+        (
+            DataConverter::from(
+                time::PrimitiveDateTime::new(date, fractional_time)
+                    .assume_utc()
+                    .to_utc(),
+            ),
+            "2026-12-03T10:15:30.123456789+00:00",
+        ),
+        (
+            DataConverter::from(
+                time::PrimitiveDateTime::new(date, whole_time)
+                    .assume_utc()
+                    .to_utc(),
+            ),
+            "2026-12-03T10:15:30+00:00",
+        ),
+    ];
+    let policy = ConversionPolicy::strict();
+
+    for (source, expected) in cases {
+        // Warm conversion machinery before enabling allocation tracking.
+        assert_eq!(
+            source.to::<String>().expect("valid temporal format"),
+            expected
+        );
+        for consume in [false, true] {
+            let exact_limits = ConversionLimits::builder()
+                .operation_limits(
+                    ConversionOperationLimits::builder()
+                        .max_output_bytes(expected.len() as u64)
+                        .build(),
+                )
+                .build();
+            let mut exact_session = ConversionSession::new(&policy, &exact_limits);
+            let (result, _, allocations) = measure_with_count(|| {
+                if consume {
+                    source.clone().into_target_in::<String>(&mut exact_session)
+                } else {
+                    source.to_in::<String>(&mut exact_session)
+                }
+            });
+            assert_eq!(result.expect("exact output budget accepts text"), expected);
+            assert_eq!(
+                allocations, 1,
+                "successful output should allocate one String"
+            );
+            assert_eq!(exact_session.output_bytes_used(), expected.len() as u64);
+
+            for (budget, precharge) in [(0, 0), (expected.len() - 1, 0), (expected.len(), 1)] {
+                let limits = ConversionLimits::builder()
+                    .operation_limits(
+                        ConversionOperationLimits::builder()
+                            .max_output_bytes(budget as u64)
+                            .build(),
+                    )
+                    .build();
+                let mut session = ConversionSession::new(&policy, &limits);
+                if precharge == 1 {
+                    assert_eq!(
+                        DataConverter::from("x").to_in::<String>(&mut session),
+                        Ok(String::from("x"))
+                    );
+                }
+                let committed = session.output_bytes_used();
+                let (result, _, allocations) = measure_with_count(|| {
+                    if consume {
+                        source.clone().into_target_in::<String>(&mut session)
+                    } else {
+                        source.to_in::<String>(&mut session)
+                    }
+                });
+                let error = result.expect_err("insufficient output budget rejects temporal text");
+                assert_eq!(error.kind(), DataConversionErrorKind::LimitExceeded);
+                assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
+                assert_eq!(error.requested(), Some(expected.len() as u64));
+                assert_eq!(error.remaining(), Some((budget - precharge) as u64));
+                assert_eq!(session.output_bytes_used(), committed);
+                assert_eq!(allocations, 0, "budget rejection must not allocate");
+            }
+        }
+    }
 }
 
 /// Borrowed String rejection must not allocate a copy of the source payload.
@@ -240,8 +377,14 @@ fn test_instant_parse_does_not_allocate() {
     let cases = [
         ("2026-12-03T10:15:30Z", "2026-12-03T10:15:30Z"),
         ("2026-12-03t10:15:30z", "2026-12-03T10:15:30Z"),
-        ("2026-12-03 10:15:30.123456789-00:30", "2026-12-03T10:45:30.123456789Z"),
-        ("2026-12-03T10:15:30.123456789+00:30", "2026-12-03T09:45:30.123456789Z"),
+        (
+            "2026-12-03 10:15:30.123456789-00:30",
+            "2026-12-03T10:45:30.123456789Z",
+        ),
+        (
+            "2026-12-03T10:15:30.123456789+00:30",
+            "2026-12-03T09:45:30.123456789Z",
+        ),
     ];
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::default();
@@ -318,7 +461,12 @@ fn test_big_number_string_output_rejection_avoids_materialization() {
             assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
             assert_eq!(error.used(), Some(0));
             assert_eq!(error.remaining(), Some(8));
-            assert!(error.requested().expect("preflight reports its lower bound") > 8);
+            assert!(
+                error
+                    .requested()
+                    .expect("preflight reports its lower bound")
+                    > 8
+            );
             assert_eq!(session.items_used(), 1);
             assert_eq!(session.output_bytes_used(), 0);
             assert!(maximum < 4096, "rejection allocated {maximum} bytes");
@@ -352,7 +500,12 @@ fn test_big_decimal_string_output_rejection_avoids_materialization() {
             assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
             assert_eq!(error.used(), Some(0));
             assert_eq!(error.remaining(), Some(8));
-            assert!(error.requested().expect("preflight reports its lower bound") > 8);
+            assert!(
+                error
+                    .requested()
+                    .expect("preflight reports its lower bound")
+                    > 8
+            );
             assert_eq!(session.items_used(), 1);
             assert_eq!(session.output_bytes_used(), 0);
             assert!(maximum < 4096, "rejection allocated {maximum} bytes");
@@ -369,7 +522,8 @@ fn test_positive_scale_fixed_integer_rejection_avoids_formatting() {
     let limits = ConversionLimits::default();
     for scale in [1_u64, 19] {
         for negative in [false, true] {
-            let mut coefficient = (BigInt::from(1_u8) << 1_000_000_usize) * BigInt::from(10_u8).pow(scale as u32);
+            let mut coefficient =
+                (BigInt::from(1_u8) << 1_000_000_usize) * BigInt::from(10_u8).pow(scale as u32);
             if negative {
                 coefficient = -coefficient;
             }
@@ -415,11 +569,16 @@ fn test_positive_scale_big_integer_rejection_avoids_formatting() {
     let strict = ConversionPolicy::strict();
     let lossy = ConversionPolicy::lossy();
     let limits = ConversionLimits::builder()
-        .numeric_limits(NumericConversionLimits::builder().max_big_integer_digits(8).build())
+        .numeric_limits(
+            NumericConversionLimits::builder()
+                .max_big_integer_digits(8)
+                .build(),
+        )
         .build();
     for scale in [1_u64, 19] {
         for negative in [false, true] {
-            let mut coefficient = (BigInt::from(1_u8) << 1_000_000_usize) * BigInt::from(10_u8).pow(scale as u32);
+            let mut coefficient =
+                (BigInt::from(1_u8) << 1_000_000_usize) * BigInt::from(10_u8).pow(scale as u32);
             if negative {
                 coefficient = -coefficient;
             }
@@ -502,7 +661,11 @@ fn test_decimal_big_integer_rejection_does_not_format_payload() {
     let coefficient = BigInt::from(1_u8) << 1_000_000_usize;
     let policy = ConversionPolicy::strict();
     let limits = ConversionLimits::builder()
-        .numeric_limits(NumericConversionLimits::builder().max_big_integer_digits(8).build())
+        .numeric_limits(
+            NumericConversionLimits::builder()
+                .max_big_integer_digits(8)
+                .build(),
+        )
         .build();
     for coefficient in [coefficient.clone(), -coefficient] {
         for scale in [0_i64, -1] {
@@ -565,7 +728,11 @@ fn test_big_integer_rejection_does_not_format_payload() {
     let input = BigInt::from(1_u8) << 1_000_000_usize;
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .numeric_limits(NumericConversionLimits::builder().max_big_integer_digits(8).build())
+        .numeric_limits(
+            NumericConversionLimits::builder()
+                .max_big_integer_digits(8)
+                .build(),
+        )
         .build();
     for consume in [false, true] {
         let source = DataConverter::from(&input);
@@ -608,6 +775,12 @@ fn test_owned_big_integer_with_maximum_digit_limit_does_not_format_payload() {
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let (result, maximum) = measure(|| source.into_target_in::<BigInt>(&mut session));
-    assert_eq!(result.expect("the integer fits the maximum digit budget"), expected);
-    assert_eq!(maximum, 0, "owned BigInt conversion allocated {maximum} bytes");
+    assert_eq!(
+        result.expect("the integer fits the maximum digit budget"),
+        expected
+    );
+    assert_eq!(
+        maximum, 0,
+        "owned BigInt conversion allocated {maximum} bytes"
+    );
 }
