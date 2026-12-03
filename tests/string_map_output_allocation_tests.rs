@@ -260,7 +260,77 @@ fn assert_output_budget_rejection_is_bounded(size: usize, mode: u8) {
     assert_eq!(error.remaining(), Some(1));
     assert_eq!(error.requested(), Some(2));
     assert_eq!(session.output_bytes_used(), 0);
+    assert_eq!(session.structured_nodes_used(), 0);
+    assert_eq!(session.structured_payload_bytes_used(), 0);
     assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
+}
+
+#[test]
+fn test_string_map_output_zero_and_one_byte_boundaries() {
+    for (limit, requested) in [(0, 1), (1, 2)] {
+        for mode in 0..3 {
+            let source = (0..32)
+                .map(|index| (format!("key-{index:02}"), "value".to_owned()))
+                .collect::<HashMap<_, _>>();
+            let owned_source = source.clone();
+            let policy = ConversionPolicy::default();
+            let limits = ConversionLimits::builder()
+                .operation_limits(
+                    qubit_datatype::ConversionOperationLimits::builder()
+                        .max_output_bytes(limit)
+                        .build(),
+                )
+                .build();
+            let mut session = ConversionSession::new(&policy, &limits);
+            let error = match mode {
+                0 => DataConverter::from(&source).to_in::<String>(&mut session),
+                1 => DataConverter::from(&source).into_target_in::<String>(&mut session),
+                _ => DataConverter::from(owned_source).into_target_in::<String>(&mut session),
+            }
+            .expect_err("map serialization must fail at the output boundary");
+
+            assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
+            assert_eq!(error.remaining(), Some(limit));
+            assert_eq!(error.requested(), Some(requested));
+            assert_eq!(session.output_bytes_used(), 0);
+            assert_eq!(session.structured_nodes_used(), 0);
+            assert_eq!(session.structured_payload_bytes_used(), 0);
+        }
+    }
+}
+
+#[test]
+fn test_string_map_output_failure_after_successful_output_rolls_back_structure() {
+    for owned in [false, true] {
+        let source = HashMap::from([("a".to_owned(), "b".to_owned())]);
+        let owned_source = source.clone();
+        let policy = ConversionPolicy::default();
+        let limits = ConversionLimits::builder()
+            .operation_limits(
+                qubit_datatype::ConversionOperationLimits::builder()
+                    .max_output_bytes(1)
+                    .build(),
+            )
+            .build();
+        let mut session = ConversionSession::new(&policy, &limits);
+        assert_eq!(
+            DataConverter::from("x").to_in::<String>(&mut session),
+            Ok("x".to_owned())
+        );
+        let error = if owned {
+            DataConverter::from(owned_source).into_target_in::<String>(&mut session)
+        } else {
+            DataConverter::from(&source).to_in::<String>(&mut session)
+        }
+        .expect_err("the previous successful output exhausted the session budget");
+
+        assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
+        assert_eq!(error.remaining(), Some(0));
+        assert_eq!(error.requested(), Some(1));
+        assert_eq!(session.output_bytes_used(), 1);
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
+    }
 }
 
 #[test]
