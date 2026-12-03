@@ -79,10 +79,7 @@ fn write_temporal_text(
 /// Returns an out-of-range conversion error when `year` is outside `0..=9999`.
 #[cfg(feature = "time")]
 #[inline]
-fn validate_canonical_temporal_year(
-    source: &DataConverter<'_>,
-    year: i32,
-) -> Result<(), DataConversionError> {
+fn validate_canonical_temporal_year(source: &DataConverter<'_>, year: i32) -> Result<(), DataConversionError> {
     if (0..=9_999).contains(&year) {
         Ok(())
     } else {
@@ -280,8 +277,7 @@ impl BuiltinDataConversionTarget for String {
         if is_display_source(source) {
             #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
             check_big_number_output(source, context)?;
-            return context
-                .write_string(|writer| format_display_source(source, writer).map(|_| ()));
+            return context.write_string(|writer| format_display_source(source, writer).map(|_| ()));
         }
         match source {
             DataConverter::Unset(_) => Err(source.missing(DataType::String)),
@@ -304,9 +300,7 @@ impl BuiltinDataConversionTarget for String {
                 };
                 write_temporal_text(context, |buffer| {
                     let mut output = &mut buffer[..];
-                    value
-                        .format_into(&mut output, format)
-                        .expect("time format is valid")
+                    value.format_into(&mut output, format).expect("time format is valid")
                 })
             }
             #[cfg(feature = "time")]
@@ -316,9 +310,7 @@ impl BuiltinDataConversionTarget for String {
                     let format = if value.nanosecond() == 0 {
                         format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]")
                     } else {
-                        format_description!(
-                            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]"
-                        )
+                        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]")
                     };
                     let mut output = &mut buffer[..];
                     value
@@ -332,9 +324,7 @@ impl BuiltinDataConversionTarget for String {
                 let format = if value.nanosecond() == 0 {
                     format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]+00:00")
                 } else {
-                    format_description!(
-                        "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]+00:00"
-                    )
+                    format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond]+00:00")
                 };
                 write_temporal_text(context, |buffer| {
                     let mut output = &mut buffer[..];
@@ -358,11 +348,7 @@ impl BuiltinDataConversionTarget for String {
                     .max_map_entries_limit()
                     .check_usize(value.len())
                     .map_err(|error| {
-                        DataConversionError::measured_limit(
-                            source.data_type(),
-                            DataType::String,
-                            error,
-                        )
+                        DataConversionError::measured_limit(source.data_type(), DataType::String, error)
                     })?;
                 context
                     .encode_json(&CanonicalStringMap { value })
@@ -401,9 +387,7 @@ impl BuiltinDataConversionTarget for String {
         #[cfg(feature = "url")]
         if let DataConverter::Url(value) = source {
             return match value {
-                Cow::Borrowed(value) => {
-                    context.write_string(|writer| writer.write_str(value.as_str()))
-                }
+                Cow::Borrowed(value) => context.write_string(|writer| writer.write_str(value.as_str())),
                 Cow::Owned(value) => {
                     context.admit_output_bytes(value.as_str().len())?;
                     Ok(value.into())
@@ -547,9 +531,7 @@ fn parse_time(value: &str) -> Option<Time> {
         .map_or((value, None), |(whole, fraction)| (whole, Some(fraction)));
     if !has_canonical_time_shape(whole)
         || fraction.is_some_and(|fraction| {
-            fraction.is_empty()
-                || fraction.len() > 9
-                || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+            fraction.is_empty() || fraction.len() > 9 || !fraction.bytes().all(|byte| byte.is_ascii_digit())
         })
     {
         return None;
@@ -664,9 +646,7 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
         std::str::from_utf8(&buffer[..bytes.len()]).expect("timestamp shape is ASCII")
     };
     let parsed = time::OffsetDateTime::parse(canonical, &Rfc3339).map_err(|_| invalid_syntax())?;
-    let utc = parsed
-        .checked_to_utc()
-        .ok_or(InvalidValueReason::OutOfRange)?;
+    let utc = parsed.checked_to_utc().ok_or(InvalidValueReason::OutOfRange)?;
     if !(0..=9_999).contains(&utc.year()) {
         return Err(InvalidValueReason::OutOfRange);
     }
@@ -676,13 +656,7 @@ fn parse_instant(value: &str) -> Result<UtcDateTime, InvalidValueReason> {
 #[cfg(feature = "time")]
 impl_text_or_copy_target!(Date, Date, DataType::Date, "YYYY-MM-DD", parse_date);
 #[cfg(feature = "time")]
-impl_text_or_copy_target!(
-    Time,
-    Time,
-    DataType::Time,
-    "HH:MM:SS[.fraction]",
-    parse_time
-);
+impl_text_or_copy_target!(Time, Time, DataType::Time, "HH:MM:SS[.fraction]", parse_time);
 #[cfg(feature = "time")]
 impl_text_or_copy_target!(
     PrimitiveDateTime,
@@ -759,12 +733,7 @@ impl BuiltinDataConversionTarget for Url {
             DataConverter::Url(value) => Ok(value.as_ref().clone()),
             DataConverter::String(value) => {
                 let value = normalize(value, options, DataType::Url)?;
-                check_structured_text_limit(
-                    value,
-                    DataType::String,
-                    DataType::Url,
-                    limits.structured(),
-                )?;
+                check_structured_text_limit(value, DataType::String, DataType::Url, limits.structured())?;
                 match Url::parse(value) {
                     Ok(value) => Ok(value),
                     Err(_) => Err(source.invalid(
