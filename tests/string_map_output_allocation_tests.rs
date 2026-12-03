@@ -203,10 +203,11 @@ fn test_string_map_rejection_is_bounded_for_maximum_maps() {
     }
 }
 
-fn assert_output_budget_rejection_is_bounded(size: usize) {
+fn assert_output_budget_rejection_is_bounded(size: usize, mode: u8) {
     let source = (0..size)
         .map(|index| (format!("key-{index:05}"), "value".to_owned()))
         .collect::<HashMap<_, _>>();
+    let owned_source = source.clone();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
         .operation_limits(
@@ -217,9 +218,17 @@ fn assert_output_budget_rejection_is_bounded(size: usize) {
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let tracking = AllocationTracking::start();
-    let error = DataConverter::from(&source)
-        .to_in::<String>(&mut session)
-        .expect_err("serialized map exceeds the one-byte output budget");
+    let error = match mode {
+        0 => DataConverter::from(&source)
+            .to_in::<String>(&mut session)
+            .expect_err("serialized map exceeds the one-byte output budget"),
+        1 => DataConverter::from(&source)
+            .into_target_in::<String>(&mut session)
+            .expect_err("serialized map exceeds the one-byte output budget"),
+        _ => DataConverter::from(owned_source)
+            .into_target_in::<String>(&mut session)
+            .expect_err("serialized map exceeds the one-byte output budget"),
+    };
     let large_allocations = tracking.finish();
 
     assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
@@ -252,7 +261,9 @@ fn test_string_map_output_keeps_canonical_order_after_eight_entries() {
 #[test]
 fn test_string_map_output_budget_rejection_is_bounded_for_small_and_large_maps() {
     for size in [128, 16_384] {
-        assert_output_budget_rejection_is_bounded(size);
+        for mode in 0..3 {
+            assert_output_budget_rejection_is_bounded(size, mode);
+        }
     }
 }
 
