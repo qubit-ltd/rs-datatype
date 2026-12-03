@@ -77,7 +77,7 @@ fn main() -> Result<(), DataConversionError> {
 
 ## 能力边界
 
-能力矩阵只描述内置目标。会话先进行条目准入，再分派转换；内置 `Unset` 来源会在分派前返回 `Missing`。自定义 `DataConversionTarget` 可以接受矩阵之外的组合。内置目标不支持的组合返回 `DataConversionErrorKind::Unsupported`。本 crate 不是通用序列化框架，也不会让任意类型对自动变得可转换。
+能力矩阵只描述内置目标。会话在分派转换前先准入每个条目。内置适配器对 `Unset` 来源跳过矩阵检查并返回 `Missing`；其他内置目标不支持的组合返回 `DataConversionErrorKind::Unsupported`。自定义 `DataConversionTarget` 可以接受矩阵之外的组合。本 crate 不是通用序列化框架，也不会让任意类型对自动变得可转换。
 
 严格转换是默认行为：保留空白，并拒绝小数转整数截断、数值转浮点舍入、文本转浮点舍入和
 不精确的 Duration 输出。只有领域规则确实需要时，才选择 `ConversionPolicy::lossy()` 或

@@ -85,7 +85,7 @@ consume unbounded work. This crate keeps three concerns separate:
 
 ## What it provides—and does not provide
 
-The capability matrix describes built-in targets only. Session item admission happens before dispatch, and a built-in `Unset` source returns `Missing` before dispatch. Custom `DataConversionTarget` implementations may accept additional pairs. Unsupported built-in pairs return `DataConversionErrorKind::Unsupported`. It is not a general-purpose
+The capability matrix describes built-in targets only. A conversion session admits each item before dispatch. Built-in adapters skip the matrix check for an `Unset` source and return `Missing`; other unsupported built-in pairs return `DataConversionErrorKind::Unsupported`. Custom `DataConversionTarget` implementations may accept additional pairs. It is not a general-purpose
 serialization framework and does not make arbitrary pairs convertible.
 
 Strict conversion is the default: it preserves whitespace and rejects

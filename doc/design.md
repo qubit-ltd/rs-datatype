@@ -121,9 +121,11 @@ Conversion path topology has one internal canonical matrix. The public
 using the active Cargo features, then consults that matrix. It describes built-in
 targets only; custom `DataConversionTarget` implementations may support other
 pairs. Session admission, including the item budget, precedes dispatch, while a
-built-in `Unset` source returns `Missing` before dispatch. This keeps feature
-discovery public while preventing documentation, capability queries, and
-converter dispatch relationships from developing parallel policy tables.
+built-in adapters skip the matrix check for an `Unset` source and return
+`Missing` after session admission. Other unsupported built-in pairs return
+`Unsupported`. This keeps feature discovery public while preventing
+documentation, capability queries, and converter dispatch relationships from
+developing parallel policy tables.
 
 ## Temporal text contract and migration
 

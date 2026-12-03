@@ -649,7 +649,7 @@ items are not scanned. Splitting and item-admission errors exhaust the source.
 
 | Symptom | Check | Resolution |
 | --- | --- | --- |
-| `Unsupported` | The built-in capability matrix covers built-in targets only; check the feature set and pair. Session item admission precedes dispatch, while built-in `Unset` returns `Missing` first. | Enable `converter` and the matching rich-type feature, choose a built-in supported target, or implement a custom `DataConversionTarget` for an additional pair. |
+| `Unsupported` | The built-in capability matrix covers built-in targets only; check the feature set and pair. Session item admission precedes dispatch. Built-in adapters skip the matrix check for `Unset` and return `Missing`. | Enable `converter` and the matching rich-type feature, choose a built-in supported target, or implement a custom `DataConversionTarget` for an additional pair. |
 | `InvalidValue` for `" 42 "` | The strict profile does not trim | Use an explicit policy such as `ConversionPolicy::env_friendly()` only when trimming is intended. |
 | Integer conversion rejects `"3.9"` | Strict numeric rules preserve precision | Keep the rejection or select `ConversionPolicy::lossy()` deliberately. |
 | `LimitExceeded` | Per-value and session limits | Increase the relevant documented limit only after deciding the input is trustworthy. |

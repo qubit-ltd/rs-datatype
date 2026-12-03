@@ -32,11 +32,11 @@
 //! [`ConversionCapabilities::supported_targets`](https://docs.rs/qubit-datatype/latest/qubit_datatype/struct.ConversionCapabilities.html#method.supported_targets).
 //! These APIs are available with `converter`.
 //! This capability matrix describes built-in targets only. Each conversion
-//! session admits the source and checks its item budget before dispatch; a
-//! built-in `Unset` source returns `Missing` before dispatch. Custom targets
-//! implement `DataConversionTarget` and may accept pairs absent from the
-//! built-in matrix. Other built-in pairs return
-//! `DataConversionErrorKind::Unsupported`, and conversions are not chained
+//! session admits the source before dispatch. Built-in adapters skip the
+//! matrix check for an `Unset` source and return `Missing`; other unsupported
+//! built-in pairs return `DataConversionErrorKind::Unsupported`. Custom
+//! targets implement `DataConversionTarget` and may accept pairs absent from
+//! the built-in matrix. Conversions are not chained
 //! implicitly.
 //!
 //! `NumericConversionPolicy` configures fractional-to-integer conversion,
@@ -71,17 +71,19 @@
 //! `[0-9]+(ns|us|µs|μs|ms|s|min|h|d)`. Strict mode accepts all three
 //! microsecond spellings; lenient mode additionally accepts `m` for minutes.
 //!
-//! A capability query covers built-in targets; session admission happens
-//! before dispatch, and built-in `Unset` returns `Missing` before dispatch.
-//! Custom targets can add pairs beyond that matrix. This example demonstrates
-//! the distinction and the admission order (with `converter`).
+//! A capability query covers built-in targets. Session admission happens
+//! before target dispatch; a built-in adapter skips its matrix check for
+//! `Unset` and returns `Missing`. Custom targets can add pairs beyond that
+//! matrix. This example demonstrates the distinction and admission order
+//! (with `converter`).
 //!
 //! ```
 //! # #[cfg(feature = "converter")]
 //! # {
 //! use qubit_datatype::{
-//!     ConversionLimits, ConversionOperationLimits, DataConversionErrorKind,
-//!     DataConversionTarget, DataConverter, DataType, DataTypeOf,
+//!     ConversionLimits, ConversionOperationLimits, ConversionPolicy,
+//!     ConversionSession, DataConversionErrorKind, DataConversionTarget,
+//!     DataConverter, DataType, DataTypeOf,
 //! };
 //!
 //! struct CustomBool;
@@ -110,6 +112,44 @@
 //!     DataConverter::Unset(DataType::Char).to::<bool>().unwrap_err().kind(),
 //!     DataConversionErrorKind::Missing,
 //! );
+//! let zero_items = ConversionLimits::builder()
+//!     .operation_limits(ConversionOperationLimits::builder().max_items(0).build())
+//!     .build();
+//! let policy = ConversionPolicy::default();
+//! let mut borrowed_session = ConversionSession::new(&policy, &zero_items);
+//! let borrowed_unset = DataConverter::Unset(DataType::Bool);
+//! assert_eq!(
+//!     borrowed_unset.to_in::<bool>(&mut borrowed_session).unwrap_err().kind(),
+//!     DataConversionErrorKind::LimitExceeded,
+//! );
+//! assert_eq!(borrowed_session.items_used(), 0);
+//! let mut consumed_session = ConversionSession::new(&policy, &zero_items);
+//! assert_eq!(
+//!     DataConverter::Unset(DataType::Bool)
+//!         .into_target_in::<bool>(&mut consumed_session)
+//!         .unwrap_err()
+//!         .kind(),
+//!     DataConversionErrorKind::LimitExceeded,
+//! );
+//! assert_eq!(consumed_session.items_used(), 0);
+//! let one_item = ConversionLimits::builder()
+//!     .operation_limits(ConversionOperationLimits::builder().max_items(1).build())
+//!     .build();
+//! let mut borrowed_session = ConversionSession::new(&policy, &one_item);
+//! assert_eq!(
+//!     borrowed_unset.to_in::<bool>(&mut borrowed_session).unwrap_err().kind(),
+//!     DataConversionErrorKind::Missing,
+//! );
+//! assert_eq!(borrowed_session.items_used(), 1);
+//! let mut consumed_session = ConversionSession::new(&policy, &one_item);
+//! assert_eq!(
+//!     DataConverter::Unset(DataType::Bool)
+//!         .into_target_in::<bool>(&mut consumed_session)
+//!         .unwrap_err()
+//!         .kind(),
+//!     DataConversionErrorKind::Missing,
+//! );
+//! assert_eq!(consumed_session.items_used(), 1);
 //! let limits = ConversionLimits::builder()
 //!     .operation_limits(ConversionOperationLimits::builder().max_items(0).build())
 //!     .build();
