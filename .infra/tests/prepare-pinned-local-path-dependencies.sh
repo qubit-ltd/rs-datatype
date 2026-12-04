@@ -11,7 +11,7 @@ ln -s "$project_root/.infra/lib/prepare-pinned-local-path-dependencies.sh" \
     "$project/.infra/lib/prepare-pinned-local-path-dependencies.sh"
 ln -s "$project_root/.infra/bootstrap.sh" "$project/.infra/bootstrap.sh"
 ln -s "$project_root/.infra/check-fuzz-lock.sh" "$project/.infra/check-fuzz-lock.sh"
-printf '../rs-json\thttps://github.com/qubit-ltd/rs-json\t39d8be36db5ca730fa0135b9de57ae1fd710886f\n' \
+printf '../rs-json\thttps://github.com/qubit-ltd/rs-json\t2f9318f870d08cedc9baa37b59576bb781d1124c\n' \
     >"$project/.infra/ci/local-path-dependencies.tsv"
 
 cat >"$mock_bin/git" <<'MOCK_GIT'
@@ -61,7 +61,7 @@ MOCK_CARGO
 chmod +x "$mock_bin/git" "$mock_bin/cargo"
 
 export PATH="$mock_bin:$PATH"
-export FIXTURE_EXPECTED_SHA=39d8be36db5ca730fa0135b9de57ae1fd710886f
+export FIXTURE_EXPECTED_SHA=2f9318f870d08cedc9baa37b59576bb781d1124c
 export FIXTURE_GIT_LOG="$fixture/git.log"
 export FIXTURE_CARGO_LOG="$fixture/cargo.log"
 export FIXTURE_ORDER_LOG="$fixture/order.log"
