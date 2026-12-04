@@ -334,6 +334,76 @@ fn test_number_ref_approximate_extreme_scale() {
     }
 }
 
+/// Preserves exact ordering when a decimal is far outside the finite float range.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_large_decimal_projection_falls_back_exactly() {
+    let coefficient = BigInt::from(1_u8) << 8_192_usize;
+    for scale in [1_000_i64, -1_000, 0] {
+        let decimal = BigDecimal::new(coefficient.clone(), scale);
+        let decimal_ref = NumberRef::from(&decimal);
+        let zero_ref = NumberRef::from(0.0_f64);
+        for (left, right, expected) in [
+            (decimal_ref, zero_ref, Ordering::Greater),
+            (zero_ref, decimal_ref, Ordering::Less),
+        ] {
+            for policy in [
+                NumericComparisonPolicy::Approximate,
+                NumericComparisonPolicy::Exact,
+            ] {
+                assert_eq!(
+                    compare_numbers(left, right, policy),
+                    Some(expected),
+                    "scale={scale}, policy={policy:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Covers both sides of the conservative finite-`f64` exponent boundary.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_decimal_projection_exponent_boundary() {
+    let cases = [
+        (
+            BigDecimal::new(BigInt::from(1_u8) << 1_027_usize, 1),
+            Ordering::Less,
+        ),
+        (
+            BigDecimal::new(BigInt::from(1_u8) << 1_028_usize, 1),
+            Ordering::Greater,
+        ),
+        (
+            BigDecimal::new(BigInt::from(1_u8) << 1_020_usize, -1),
+            Ordering::Less,
+        ),
+        (
+            BigDecimal::new(BigInt::from(1_u8) << 1_021_usize, -1),
+            Ordering::Greater,
+        ),
+    ];
+    let maximum = NumberRef::from(f64::MAX);
+    for (decimal, expected) in cases {
+        let decimal = NumberRef::from(&decimal);
+        for policy in [
+            NumericComparisonPolicy::Approximate,
+            NumericComparisonPolicy::Exact,
+        ] {
+            assert_eq!(
+                decimal.compare(maximum, policy),
+                Some(expected),
+                "policy={policy:?}"
+            );
+            assert_eq!(
+                maximum.compare(decimal, policy),
+                Some(expected.reverse()),
+                "policy={policy:?}"
+            );
+        }
+    }
+}
+
 /// Characterizes the pair-dependent, non-transitive approximate projection.
 #[test]
 fn test_number_ref_comparison_approximate_is_not_transitive() {

@@ -409,6 +409,44 @@ fn test_big_decimal_mixed_same_sign_comparisons_avoid_large_coefficient_copies()
     }
 }
 
+#[cfg(all(feature = "big-decimal", feature = "big-integer"))]
+#[test]
+fn test_big_decimal_approximate_overflow_projection_avoids_large_coefficient_copy() {
+    let coefficient = BigInt::from(1_u8) << 8_192_usize;
+    for scale in [1_000_i64, -1_000, 0] {
+        let decimal = BigDecimal::new(coefficient.clone(), scale);
+        let decimal_ref = NumberRef::from(&decimal);
+        let float_ref = NumberRef::from(0.0_f64);
+        for (left, right, ordering) in [
+            (decimal_ref, float_ref, Ordering::Greater),
+            (float_ref, decimal_ref, Ordering::Less),
+        ] {
+            let (approximate, approximate_allocations, approximate_large_allocations) =
+                count_allocation_details(|| {
+                    std::hint::black_box(left).compare(
+                        std::hint::black_box(right),
+                        NumericComparisonPolicy::Approximate,
+                    )
+                });
+            let (exact, exact_allocations, exact_large_allocations) =
+                count_allocation_details(|| {
+                    std::hint::black_box(left).compare(
+                        std::hint::black_box(right),
+                        NumericComparisonPolicy::Exact,
+                    )
+                });
+            assert_eq!(approximate, Some(ordering), "scale={scale}");
+            assert_eq!(exact, Some(ordering), "scale={scale}");
+            assert_eq!(approximate_allocations, exact_allocations, "scale={scale}");
+            assert_eq!(approximate_large_allocations, 0, "scale={scale}");
+            assert_eq!(exact_large_allocations, 0, "scale={scale}");
+            if scale == 0 {
+                assert_eq!(approximate_allocations, 0);
+            }
+        }
+    }
+}
+
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 fn count_allocations<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     let tracking = AllocationTracking::start();

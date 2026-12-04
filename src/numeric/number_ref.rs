@@ -780,6 +780,18 @@ impl<'a> NumberRef<'a> {
                 // The coefficient bit count bounds the scale reduction conservatively.
                 let max_scale_reduction = i64::try_from(coefficient.bits()).ok()?;
                 scale.checked_sub(max_scale_reduction)?;
+                if !coefficient.is_zero() && scale != 0 {
+                    let coefficient_bits = i128::from(coefficient.bits());
+                    let scale = i128::from(scale);
+                    let exponent_lower_bound = if scale > 0 {
+                        coefficient_bits - 1 - 4 * scale
+                    } else {
+                        coefficient_bits - 1 - 3 * scale
+                    };
+                    if exponent_lower_bound >= 1024 {
+                        return None;
+                    }
+                }
                 value.to_f64()
             }
             #[cfg(not(any(feature = "big-integer", feature = "big-decimal")))]
