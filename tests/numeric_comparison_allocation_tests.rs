@@ -23,15 +23,16 @@ use qubit_datatype::NumericComparisonPolicy;
 struct CountingAllocator;
 
 thread_local! {
-    static ALLOCATIONS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    static ALLOCATIONS: Cell<Option<(usize, usize, usize)>> = const { Cell::new(None) };
 }
 
 fn record_allocation(size: usize) {
     let _ = ALLOCATIONS.try_with(|allocations| {
-        if let Some((count, large_count)) = allocations.get() {
+        if let Some((count, large_count, total_bytes)) = allocations.get() {
             allocations.set(Some((
                 count.saturating_add(1),
                 large_count.saturating_add(usize::from(size >= 64 * 1024)),
+                total_bytes.saturating_add(size),
             )));
         }
     });
@@ -73,14 +74,14 @@ struct AllocationTracking {
 
 impl AllocationTracking {
     fn start() -> Self {
-        let _ = ALLOCATIONS.try_with(|allocations| allocations.set(Some((0, 0))));
+        let _ = ALLOCATIONS.try_with(|allocations| allocations.set(Some((0, 0, 0))));
         Self { armed: true }
     }
 
-    fn finish(mut self) -> (usize, usize) {
+    fn finish(mut self) -> (usize, usize, usize) {
         let counts = ALLOCATIONS
-            .try_with(|allocations| allocations.replace(None).unwrap_or((0, 0)))
-            .unwrap_or((0, 0));
+            .try_with(|allocations| allocations.replace(None).unwrap_or((0, 0, 0)))
+            .unwrap_or((0, 0, 0));
         self.armed = false;
         counts
     }
@@ -395,7 +396,7 @@ fn test_big_decimal_mixed_same_sign_comparisons_avoid_large_coefficient_copies()
     .enumerate()
     {
         for policy in [NumericComparisonPolicy::Exact, NumericComparisonPolicy::Approximate] {
-            let (actual, allocations, large_allocations) =
+            let (actual, allocations, large_allocations, _) =
                 count_allocation_details(|| std::hint::black_box(decimal).compare(std::hint::black_box(other), policy));
             eprintln!(
                 "case {case_index}, {policy:?}: {allocations} allocation(s), {large_allocations} large allocation(s)"
@@ -421,12 +422,12 @@ fn test_big_decimal_approximate_overflow_projection_avoids_large_coefficient_cop
             (decimal_ref, float_ref, Ordering::Greater),
             (float_ref, decimal_ref, Ordering::Less),
         ] {
-            let (approximate, approximate_allocations, approximate_large_allocations) =
+            let (approximate, approximate_allocations, approximate_large_allocations, _) =
                 count_allocation_details(|| {
                     std::hint::black_box(left)
                         .compare(std::hint::black_box(right), NumericComparisonPolicy::Approximate)
                 });
-            let (exact, exact_allocations, exact_large_allocations) = count_allocation_details(|| {
+            let (exact, exact_allocations, exact_large_allocations, _) = count_allocation_details(|| {
                 std::hint::black_box(left).compare(std::hint::black_box(right), NumericComparisonPolicy::Exact)
             });
             assert_eq!(approximate, Some(ordering), "scale={scale}");
@@ -441,18 +442,48 @@ fn test_big_decimal_approximate_overflow_projection_avoids_large_coefficient_cop
     }
 }
 
+#[cfg(all(feature = "big-decimal", feature = "big-integer"))]
+#[test]
+fn test_big_decimal_approximate_large_positive_scale_overflow_avoids_projection_allocation() {
+    for (bits, scale) in [(13_000_usize, 3_100_i64), (50_000, 13_000)] {
+        let coefficient = BigInt::from(1_u8) << bits;
+        let decimal = BigDecimal::new(coefficient, scale);
+        let decimal_ref = NumberRef::from(&decimal);
+        let zero = NumberRef::from(0.0_f64);
+        for (left, right, expected) in [
+            (decimal_ref, zero, Ordering::Greater),
+            (zero, decimal_ref, Ordering::Less),
+        ] {
+            let (actual, allocations, large_allocations, total_bytes) = count_allocation_details(|| {
+                std::hint::black_box(left)
+                    .compare(std::hint::black_box(right), NumericComparisonPolicy::Approximate)
+            });
+            let (exact, exact_allocations, exact_large_allocations, exact_total_bytes) = count_allocation_details(|| {
+                std::hint::black_box(left).compare(std::hint::black_box(right), NumericComparisonPolicy::Exact)
+            });
+            eprintln!("bits={bits}, scale={scale}: approximate {allocations} allocation(s)/{total_bytes} byte(s); exact {exact_allocations} allocation(s)/{exact_total_bytes} byte(s); {actual:?}");
+            assert_eq!(actual, Some(expected), "bits={bits}, scale={scale}");
+            assert_eq!(actual, exact, "bits={bits}, scale={scale}");
+            assert_eq!(allocations, exact_allocations, "bits={bits}, scale={scale}");
+            assert_eq!(total_bytes, exact_total_bytes, "bits={bits}, scale={scale}");
+            assert_eq!(large_allocations, 0, "bits={bits}, scale={scale}");
+            assert_eq!(exact_large_allocations, 0, "bits={bits}, scale={scale}");
+        }
+    }
+}
+
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 fn count_allocations<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     let tracking = AllocationTracking::start();
     let result = operation();
-    let (allocations, _) = tracking.finish();
+    let (allocations, _, _) = tracking.finish();
     (result, allocations)
 }
 
 #[cfg(all(feature = "big-decimal", feature = "big-integer"))]
-fn count_allocation_details<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
+fn count_allocation_details<T>(operation: impl FnOnce() -> T) -> (T, usize, usize, usize) {
     let tracking = AllocationTracking::start();
     let result = operation();
-    let (allocations, large_allocations) = tracking.finish();
-    (result, allocations, large_allocations)
+    let (allocations, large_allocations, total_bytes) = tracking.finish();
+    (result, allocations, large_allocations, total_bytes)
 }
