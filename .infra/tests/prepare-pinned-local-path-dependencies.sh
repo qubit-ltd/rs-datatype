@@ -65,6 +65,38 @@ export FIXTURE_EXPECTED_SHA=39d8be36db5ca730fa0135b9de57ae1fd710886f
 export FIXTURE_GIT_LOG="$fixture/git.log"
 export FIXTURE_CARGO_LOG="$fixture/cargo.log"
 export FIXTURE_ORDER_LOG="$fixture/order.log"
+shared="$fixture/shared-infra"
+mkdir -p "$shared/.infra/lib"
+cat >"$shared/.infra/lib/prepare-local-path-dependencies.sh" <<'STUB_PREPARE'
+#!/usr/bin/env bash
+printf '%s\n' SOURCE_HELPER >>"$FIXTURE_ORDER_LOG"
+exit 0
+STUB_PREPARE
+cat >"$shared/.infra/lib/infra-tool.sh" <<'STUB_INFRA'
+#!/usr/bin/env bash
+printf '%s\n' invoked >"$FIXTURE_INFRA_LOG"
+STUB_INFRA
+cat >"$mock_bin/rs-infra-tools" <<'STUB_MANAGER'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FIXTURE_MANAGER_LOG"
+printf '%s\n' TOOL >>"$FIXTURE_ORDER_LOG"
+STUB_MANAGER
+cat >"$shared/.infra/lib/cleanup-build-artifacts.sh" <<'STUB_CLEANUP'
+cleanup_build_artifacts() { :; }
+STUB_CLEANUP
+cat >"$shared/.infra/lib/coverage-report.sh" <<'STUB_COVERAGE'
+#!/usr/bin/env bash
+exit 0
+STUB_COVERAGE
+chmod +x "$shared/.infra/lib/prepare-local-path-dependencies.sh" \
+    "$shared/.infra/lib/infra-tool.sh" "$shared/.infra/lib/coverage-report.sh" \
+    "$mock_bin/rs-infra-tools"
+export RS_INFRA_SHARED_ROOT="$shared"
+export RS_INFRA_TOOLS_BIN="$mock_bin/rs-infra-tools"
+export RS_INFRA_CACHE_DIR="$fixture/cache"
+export FIXTURE_MANAGER_LOG="$fixture/manager.log"
+export FIXTURE_INFRA_LOG="$fixture/infra.log"
+: >"$FIXTURE_MANAGER_LOG"
 
 # Cold preparation must fetch the exact TSV SHA and publish a checkout only after validation.
 export FIXTURE_GIT_MODE=correct
@@ -94,6 +126,52 @@ if "$project/.infra/bootstrap.sh" .infra/bin/ci-check.sh >"$fixture/bootstrap.ou
 fi
 [[ ! -e "$FIXTURE_CARGO_LOG" ]]
 rg -q 'SHA mismatch' "$fixture/bootstrap.out"
+for entrypoint in .infra/bin/coverage.sh .infra/bin/align-ci.sh \
+    .infra/bin/dependency-update.sh .infra/bin/style-check.sh \
+    .infra/bin/update-dependencies-by-prefix.sh .infra/bin/project-ci-check.sh; do
+    helper_count_before=$(rg -c '^SOURCE_HELPER$' "$FIXTURE_ORDER_LOG" || true)
+    manager_count_before=$(wc -l <"$FIXTURE_MANAGER_LOG" 2>/dev/null || true)
+    if "$project/.infra/bootstrap.sh" "$entrypoint" >"$fixture/required.out" 2>&1; then
+        echo "error: fixture unexpectedly accepted wrong SHA for $entrypoint" >&2
+        exit 1
+    fi
+    rg -q 'SHA mismatch' "$fixture/required.out"
+    helper_count_after=$(rg -c '^SOURCE_HELPER$' "$FIXTURE_ORDER_LOG" || true)
+    manager_count_after=$(wc -l <"$FIXTURE_MANAGER_LOG" 2>/dev/null || true)
+    [[ "$helper_count_before" == "$helper_count_after" && "$manager_count_before" == "$manager_count_after" ]]
+    [[ ! -e "$FIXTURE_CARGO_LOG" ]]
+done
+if "$project/.infra/bootstrap.sh" .infra/bin/prepare-local-path-dependencies.sh --check-locked >"$fixture/prepare.out" 2>&1; then
+    echo "error: fixture unexpectedly accepted wrong SHA for prepare entrypoint" >&2
+    exit 1
+fi
+rg -q 'SHA mismatch' "$fixture/prepare.out"
+[[ ! -e "$FIXTURE_CARGO_LOG" ]]
+
+# Every existing prepare_dependencies caller continues into its helper/tool after pin validation.
+assert_preflight_before_helper_and_tool() {
+    local entrypoint=$1; shift
+    local before git_line helper_line tool_line
+    before=$(wc -l <"$FIXTURE_ORDER_LOG")
+    export FIXTURE_GIT_MODE=correct
+    "$project/.infra/bootstrap.sh" "$entrypoint" "$@"
+    git_line=$(awk -v min="$((before + 1))" 'NR >= min && $0 ~ /^GIT status --porcelain/ { line=NR } END { print line }' "$FIXTURE_ORDER_LOG")
+    helper_line=$(awk -v min="$((before + 1))" 'NR >= min && $0 == "SOURCE_HELPER" { line=NR } END { print line }' "$FIXTURE_ORDER_LOG")
+    tool_line=$(awk -v min="$((before + 1))" 'NR >= min && $0 == "TOOL" { print NR; exit }' "$FIXTURE_ORDER_LOG")
+    if [[ -z "$git_line" || -z "$helper_line" || -z "$tool_line" ]]; then
+        echo "error: missing ordered pin/helper/tool evidence for $entrypoint (pin=$git_line helper=$helper_line tool=$tool_line after=$before)" >&2
+        cat "$FIXTURE_ORDER_LOG" >&2
+        cat "$FIXTURE_MANAGER_LOG" >&2
+        return 1
+    fi
+    [[ "$git_line" -lt "$helper_line" && "$helper_line" -lt "$tool_line" ]]
+}
+assert_preflight_before_helper_and_tool .infra/bin/align-ci.sh
+assert_preflight_before_helper_and_tool .infra/bin/ci-check.sh
+assert_preflight_before_helper_and_tool .infra/bin/coverage.sh
+assert_preflight_before_helper_and_tool .infra/bin/dependency-update.sh --check
+assert_preflight_before_helper_and_tool .infra/bin/style-check.sh
+assert_preflight_before_helper_and_tool .infra/bin/update-dependencies-by-prefix.sh --dry-run
 
 # The shared verify task invokes this script directly; it must validate before Cargo too.
 export FIXTURE_GIT_MODE=correct
@@ -102,27 +180,30 @@ if "$project/.infra/check-fuzz-lock.sh" >"$fixture/fuzz-check.out" 2>&1; then
     exit 1
 fi
 [[ -e "$FIXTURE_CARGO_LOG" ]]
-last_git_line=$(rg -n '^GIT status --porcelain' "$FIXTURE_ORDER_LOG" | tail -n 1 | cut -d: -f1)
-cargo_line=$(rg -n '^CARGO$' "$FIXTURE_ORDER_LOG" | cut -d: -f1)
+last_git_line=$(awk '$0 ~ /^GIT status --porcelain/ { line=NR } END { print line }' "$FIXTURE_ORDER_LOG")
+cargo_line=$(awk '$0 == "CARGO" { print NR; exit }' "$FIXTURE_ORDER_LOG")
 [[ -n "$last_git_line" && -n "$cargo_line" && "$last_git_line" -lt "$cargo_line" ]]
 
-# An infrastructure-only action must not validate or fetch rs-json.
-shared="$fixture/shared-infra"
-mkdir -p "$shared/.infra/lib"
-cat >"$shared/.infra/lib/infra-tool.sh" <<'STUB_INFRA'
-#!/usr/bin/env bash
-printf '%s\n' invoked >"$FIXTURE_INFRA_LOG"
-STUB_INFRA
-chmod +x "$shared/.infra/lib/infra-tool.sh"
-export RS_INFRA_SHARED_ROOT="$shared"
-export RS_INFRA_TOOLS_BIN="$mock_bin/rs-infra-tools"
-export RS_INFRA_CACHE_DIR="$fixture/cache"
-touch "$RS_INFRA_TOOLS_BIN"
-chmod +x "$RS_INFRA_TOOLS_BIN"
-export FIXTURE_INFRA_LOG="$fixture/infra.log"
+# An infrastructure-only action without a dependency-preparation call bypasses the pin.
 export FIXTURE_GIT_MODE=wrong-sha
-git_count_before_unrelated=$(wc -l <"$FIXTURE_GIT_LOG")
+git_count_before_infra=$(wc -l <"$FIXTURE_GIT_LOG")
 "$project/.infra/bootstrap.sh" .infra/bin/infra-tool.sh
 [[ -e "$FIXTURE_INFRA_LOG" ]]
-[[ "$(wc -l <"$FIXTURE_GIT_LOG")" == "$git_count_before_unrelated" ]]
-echo "pinned-source fixtures passed: cold exact SHA, correct warm, wrong SHA/origin, dirty, pre-Cargo rejection, unrelated action bypass"
+[[ "$(wc -l <"$FIXTURE_GIT_LOG")" == "$git_count_before_infra" ]]
+
+# Direct project hook must validate first, then reach its Cargo-backed project check.
+cat >"$project/.infra/project-ci-check.local.sh" <<'HOOK'
+#!/usr/bin/env bash
+cargo metadata --locked --format-version 1
+HOOK
+chmod +x "$project/.infra/project-ci-check.local.sh"
+export FIXTURE_GIT_MODE=correct
+order_before=$(wc -l <"$FIXTURE_ORDER_LOG")
+if "$project/.infra/bootstrap.sh" .infra/bin/project-ci-check.sh >"$fixture/hook.out" 2>&1; then
+    echo "error: Cargo spy unexpectedly returned valid project hook metadata" >&2
+    exit 1
+fi
+last_git_line=$(awk -v min="$((order_before + 1))" 'NR >= min && $0 ~ /^GIT status --porcelain/ { line=NR } END { print line }' "$FIXTURE_ORDER_LOG")
+cargo_line=$(awk -v min="$((order_before + 1))" 'NR >= min && $0 == "CARGO" { print NR; exit }' "$FIXTURE_ORDER_LOG")
+[[ "$last_git_line" -gt "$order_before" && "$last_git_line" -lt "$cargo_line" ]]
+echo "pinned-source fixtures passed: existing prep routes validate first; direct hook validates before Cargo; infra-tool bypasses pin"
