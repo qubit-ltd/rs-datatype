@@ -66,6 +66,8 @@ fuzz_target!(|data: &[u8]| {
         ]);
         assert_borrowed_and_owned_map(&map, &policy, &limits, output_limit);
     }
+
+    assert_ordered_map_windows(&policy);
 });
 
 /// Pads arbitrary bytes into a fixed-width little-endian integer.
@@ -123,6 +125,88 @@ fn assert_borrowed_and_owned_map(
     assert_equivalent_results(&borrowed_result, &owned_result);
 }
 
+/// Checks ordered output and transactional rejection across canonical windows.
+fn assert_ordered_map_windows(policy: &ConversionPolicy) {
+    let map = (0..24)
+        .map(|index| (format!("key-{index:02}-é-\\\""), format!("v{index}")))
+        .collect::<HashMap<_, _>>();
+    let ordered = map.iter().collect::<BTreeMap<_, _>>();
+    let expected = serde_json::to_string(&ordered).expect("bounded string maps serialize as JSON");
+
+    for limit in [
+        0,
+        1,
+        8,
+        16,
+        22,
+        24,
+        32,
+        64,
+        128,
+        u64::try_from(expected.len()).expect("bounded output fits u64"),
+    ] {
+        assert_ordered_map_output(&map, &expected, policy, limit);
+    }
+
+    for admitted_entries in [8, 16, 22] {
+        let admitted_payload = ordered
+            .iter()
+            .take(admitted_entries)
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>();
+        let next_key = ordered
+            .keys()
+            .nth(admitted_entries)
+            .expect("the ordered map contains a later entry");
+        let limits = ConversionLimits::builder()
+            .operation_limits(
+                ConversionOperationLimits::builder()
+                    .max_structured_payload_bytes(admitted_payload as u64)
+                    .build(),
+            )
+            .build();
+        let mut session = ConversionSession::new(policy, &limits);
+        let error = DataConverter::from(&map)
+            .to_in::<HashMap<String, String>>(&mut session)
+            .expect_err("the next canonical key exceeds the exact payload budget");
+        assert_eq!(
+            error.resource(),
+            Some(ConversionResource::StructuredPayloadBytes)
+        );
+        assert_eq!(error.requested(), Some(next_key.len() as u64));
+        assert_eq!(error.remaining(), Some(0));
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
+    }
+}
+
+/// Compares canonical JSON output and rollback for one output budget.
+fn assert_ordered_map_output(
+    map: &HashMap<String, String>,
+    expected: &str,
+    policy: &ConversionPolicy,
+    limit: u64,
+) {
+    let limits = ConversionLimits::builder()
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_output_bytes(limit)
+                .build(),
+        )
+        .build();
+    let mut borrowed_session = ConversionSession::new(policy, &limits);
+    let borrowed_result = DataConverter::from(map).to_in::<String>(&mut borrowed_session);
+    assert_budget_result(&borrowed_result, &borrowed_session, limit);
+    assert_expected_output(&borrowed_result, expected, limit, false);
+
+    let mut owned_session = ConversionSession::new(policy, &limits);
+    let owned_result =
+        DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
+    assert_budget_result(&owned_result, &owned_session, limit);
+    assert_expected_output(&owned_result, expected, limit, false);
+    assert_equivalent_results(&borrowed_result, &owned_result);
+}
+
 /// Checks successful content and, when exact, admission by expected byte
 /// length.
 fn assert_expected_output(
@@ -151,6 +235,10 @@ fn assert_equivalent_results(
             assert_eq!(left.kind(), right.kind());
             assert_eq!(left.from_type(), right.from_type());
             assert_eq!(left.to_type(), right.to_type());
+            assert_eq!(left.resource(), right.resource());
+            assert_eq!(left.requested(), right.requested());
+            assert_eq!(left.remaining(), right.remaining());
+            assert_eq!(left.used(), right.used());
         }
         _ => panic!("borrowed and owned conversion outcomes diverged"),
     }

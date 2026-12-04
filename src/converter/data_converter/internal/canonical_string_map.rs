@@ -35,6 +35,7 @@ const CANONICAL_PREFIX_CAPACITY: usize = 8;
 ///
 /// * `entries` - Cloneable borrowed map iterator rescanned for successive
 ///   windows.
+/// * `remaining` - Number of entries above `last_key` that remain to be visited.
 /// * `last_key` - Exclusive lower bound for keys already processed.
 /// * `visit` - Callback invoked for each selected entry in ascending key order.
 ///
@@ -47,18 +48,20 @@ const CANONICAL_PREFIX_CAPACITY: usize = 8;
 /// Returns the error produced by `visit` when processing an entry fails.
 pub(in crate::converter::data_converter) fn visit_canonical_string_map_after<'a, E>(
     entries: impl IntoIterator<Item = (&'a String, &'a String)> + Clone,
+    mut remaining: usize,
     last_key: &str,
     mut visit: impl FnMut(&'a String, &'a String) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut capacity = CANONICAL_PREFIX_CAPACITY;
     let mut last_key = last_key;
-    loop {
-        let mut selected = BinaryHeap::with_capacity(capacity);
+    while remaining > 0 {
+        let window_capacity = capacity.min(remaining);
+        let mut selected = BinaryHeap::with_capacity(window_capacity);
         for (key, value) in entries.clone() {
             if key.as_str() <= last_key {
                 continue;
             }
-            if selected.len() < capacity {
+            if selected.len() < window_capacity {
                 selected.push((key, value));
             } else if selected.peek().is_some_and(|(largest, _)| key < *largest) {
                 selected.pop();
@@ -70,16 +73,14 @@ pub(in crate::converter::data_converter) fn visit_canonical_string_map_after<'a,
         if window.is_empty() {
             return Ok(());
         }
-        let full_window = window.len() == capacity;
         for (key, value) in window {
             visit(key, value)?;
             last_key = key;
-        }
-        if !full_window {
-            return Ok(());
+            remaining -= 1;
         }
         capacity = capacity.saturating_mul(2);
     }
+    Ok(())
 }
 
 /// A fixed-capacity lexicographic prefix of borrowed string-map entries.
@@ -189,9 +190,12 @@ impl Serialize for CanonicalStringMap<'_> {
         }
         if prefix.is_full() && self.value.len() > prefix.len() {
             let last_prefix_key = prefix.last_key().expect("a full prefix contains an entry");
-            visit_canonical_string_map_after(self.value.iter(), last_prefix_key, |key, value| {
-                map.serialize_entry(key, value)
-            })?;
+            visit_canonical_string_map_after(
+                self.value.iter(),
+                self.value.len() - prefix.len(),
+                last_prefix_key,
+                |key, value| map.serialize_entry(key, value),
+            )?;
         }
         map.end()
     }

@@ -82,7 +82,9 @@ pub(super) fn account_string_map_structure(
         depth,
         value.iter(),
         || canonical_string_map_prefix(value.iter()),
-        |last_key, visit| visit_canonical_string_map_after(value.iter(), last_key, visit),
+        |remaining, last_key, visit| {
+            visit_canonical_string_map_after(value.iter(), remaining, last_key, visit)
+        },
         session,
     )
 }
@@ -113,8 +115,12 @@ fn account_string_map_entries<'a>(
     entries: impl IntoIterator<Item = (&'a String, &'a String)>,
     canonical_prefix: impl FnOnce() -> CanonicalStringMapPrefix<'a>,
     canonical_suffix: impl FnOnce(
+        usize,
         &str,
-        &mut dyn FnMut(&'a String, &'a String) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
+        &mut dyn FnMut(
+            &'a String,
+            &'a String,
+        ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
     ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
     session: &mut ConversionSession<'_>,
 ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
@@ -144,7 +150,7 @@ fn account_string_map_entries<'a>(
     admit_string_map_entries(&mut replay, prefix.iter(), depth)?;
     if prefix.is_full() && entry_count > prefix.len() {
         let last_key = prefix.last_key().expect("a full prefix contains an entry");
-        canonical_suffix(last_key, &mut |key, value| {
+        canonical_suffix(entry_count - prefix.len(), last_key, &mut |key, value| {
             admit_string_map_entries(&mut replay, [(key, value)], depth)
         })?;
     }
@@ -255,15 +261,16 @@ pub(super) fn check_structured_text_limit(
 pub(super) fn string_map_to_json(value: &HashMap<String, String>) -> Value {
     let mut result = serde_json::Map::new();
     let prefix = canonical_string_map_prefix(value.iter());
-    for (key, value) in prefix.iter() {
-        result.insert(key.clone(), Value::String(value.clone()));
-    }
-    if let Some(last_key) = prefix.last_key() {
-        visit_canonical_string_map_after(value.iter(), last_key, |key, value| {
+    if prefix.is_full() {
+        let mut entries = value.iter().collect::<Vec<_>>();
+        entries.sort_unstable_by_key(|(key, _)| *key);
+        for (key, value) in entries {
             result.insert(key.clone(), Value::String(value.clone()));
-            Ok::<(), ()>(())
-        })
-        .expect("JSON object materialization cannot reject an entry");
+        }
+    } else {
+        for (key, value) in prefix.iter() {
+            result.insert(key.clone(), Value::String(value.clone()));
+        }
     }
     Value::Object(result)
 }
@@ -468,9 +475,10 @@ mod tests {
                 1,
                 ordered,
                 || canonical_string_map_prefix(entries.iter().map(|(key, value)| (key, value))),
-                |last_key, visit| {
+                |remaining, last_key, visit| {
                     visit_canonical_string_map_after(
                         entries.iter().map(|(key, value)| (key, value)).collect::<Vec<_>>(),
+                        remaining,
                         last_key,
                         visit,
                     )
