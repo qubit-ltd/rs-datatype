@@ -169,10 +169,7 @@ fn assert_ordered_map_windows(policy: &ConversionPolicy) {
         let error = DataConverter::from(&map)
             .to_in::<HashMap<String, String>>(&mut session)
             .expect_err("the next canonical key exceeds the exact payload budget");
-        assert_eq!(
-            error.resource(),
-            Some(ConversionResource::StructuredPayloadBytes)
-        );
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
         assert_eq!(error.requested(), Some(next_key.len() as u64));
         assert_eq!(error.remaining(), Some(0));
         assert_eq!(session.structured_nodes_used(), 0);
@@ -181,18 +178,9 @@ fn assert_ordered_map_windows(policy: &ConversionPolicy) {
 }
 
 /// Compares canonical JSON output and rollback for one output budget.
-fn assert_ordered_map_output(
-    map: &HashMap<String, String>,
-    expected: &str,
-    policy: &ConversionPolicy,
-    limit: u64,
-) {
+fn assert_ordered_map_output(map: &HashMap<String, String>, expected: &str, policy: &ConversionPolicy, limit: u64) {
     let limits = ConversionLimits::builder()
-        .operation_limits(
-            ConversionOperationLimits::builder()
-                .max_output_bytes(limit)
-                .build(),
-        )
+        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(limit).build())
         .build();
     let mut borrowed_session = ConversionSession::new(policy, &limits);
     let borrowed_result = DataConverter::from(map).to_in::<String>(&mut borrowed_session);
@@ -200,8 +188,7 @@ fn assert_ordered_map_output(
     assert_expected_output(&borrowed_result, expected, limit, false);
 
     let mut owned_session = ConversionSession::new(policy, &limits);
-    let owned_result =
-        DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
+    let owned_result = DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
     assert_budget_result(&owned_result, &owned_session, limit);
     assert_expected_output(&owned_result, expected, limit, false);
     assert_equivalent_results(&borrowed_result, &owned_result);

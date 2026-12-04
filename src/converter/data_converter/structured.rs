@@ -82,9 +82,7 @@ pub(super) fn account_string_map_structure(
         depth,
         value.iter(),
         || canonical_string_map_prefix(value.iter()),
-        |remaining, last_key, visit| {
-            visit_canonical_string_map_after(value.iter(), remaining, last_key, visit)
-        },
+        |remaining, last_key, visit| visit_canonical_string_map_after(value.iter(), remaining, last_key, visit),
         session,
     )
 }
@@ -117,10 +115,7 @@ fn account_string_map_entries<'a>(
     canonical_suffix: impl FnOnce(
         usize,
         &str,
-        &mut dyn FnMut(
-            &'a String,
-            &'a String,
-        ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
+        &mut dyn FnMut(&'a String, &'a String) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
     ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
     session: &mut ConversionSession<'_>,
 ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {

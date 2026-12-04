@@ -35,7 +35,8 @@ const CANONICAL_PREFIX_CAPACITY: usize = 8;
 ///
 /// * `entries` - Cloneable borrowed map iterator rescanned for successive
 ///   windows.
-/// * `remaining` - Number of entries above `last_key` that remain to be visited.
+/// * `remaining` - Number of entries above `last_key` that remain to be
+///   visited.
 /// * `last_key` - Exclusive lower bound for keys already processed.
 /// * `visit` - Callback invoked for each selected entry in ascending key order.
 ///

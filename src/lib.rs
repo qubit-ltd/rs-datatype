@@ -59,12 +59,13 @@
 //! range, nonnegative integer tokens in the `u64` range, and fractional or
 //! exponent tokens only when they parse as finite `f64` values. An
 //! out-of-range token receives the value-free `NumberOutOfRange` diagnostic;
-//! JSON encoding applies the same domain. With `serde_json/arbitrary_precision`,
-//! an already materialized `Value` such as `1e400` can retain identity, but
-//! text decoding still applies this strict domain and encoding rejects it.
-//! Once a `Value` is returned, later recursive operations such as caller-side
-//! cloning and dropping follow `serde_json::Value`'s own behavior and are
-//! outside conversion-session accounting.
+//! JSON encoding applies the same domain. With
+//! `serde_json/arbitrary_precision`, an already materialized `Value` such as
+//! `1e400` can retain identity, but text decoding still applies this strict
+//! domain and encoding rejects it. Once a `Value` is returned, later recursive
+//! operations such as caller-side cloning and dropping follow
+//! `serde_json::Value`'s own behavior and are outside conversion-session
+//! accounting.
 //!
 //! Built-in String-to-`Value` conversion checks normalized text size, admits
 //! the value against the root-counted structural budget, then materializes

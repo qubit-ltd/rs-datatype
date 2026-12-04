@@ -423,10 +423,7 @@ fn test_string_map_success_allocation_boundaries_use_only_needed_windows() {
             assert_eq!(output, expected, "size={size}, mode={mode}");
             assert_eq!(session.output_bytes_used(), expected.len() as u64);
             if size <= 17 {
-                assert_eq!(
-                    serializer_allocations, 0,
-                    "small output buffer should stay below 4 KiB"
-                );
+                assert_eq!(serializer_allocations, 0, "small output buffer should stay below 4 KiB");
             }
         }
 
@@ -441,15 +438,11 @@ fn test_string_map_success_allocation_boundaries_use_only_needed_windows() {
             let output = match mode {
                 0 => DataConverter::from(&source).to_in::<serde_json::Value>(&mut session),
                 1 => DataConverter::from(&source).into_target_in::<serde_json::Value>(&mut session),
-                _ => DataConverter::from(owned_source)
-                    .into_target_in::<serde_json::Value>(&mut session),
+                _ => DataConverter::from(owned_source).into_target_in::<serde_json::Value>(&mut session),
             }
             .expect("the successful StringMap-to-JSON conversion fits default budgets");
             let (json_allocations, sorting_buffer_allocations) = tracking.finish_matching();
-            assert_eq!(
-                output.as_object().expect("map output is an object").len(),
-                size
-            );
+            assert_eq!(output.as_object().expect("map output is an object").len(), size);
             assert_eq!(session.structured_nodes_used(), (size as u64) + 1);
             assert_eq!(
                 sorting_buffer_allocations,
@@ -463,10 +456,7 @@ fn test_string_map_success_allocation_boundaries_use_only_needed_windows() {
                     "small JSON object should stay below 4 KiB; mode={mode}"
                 );
             } else {
-                assert!(
-                    json_allocations > 0,
-                    "large JSON output owns its entries; mode={mode}"
-                );
+                assert!(json_allocations > 0, "large JSON output owns its entries; mode={mode}");
             }
         }
     }
