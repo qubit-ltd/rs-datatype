@@ -105,4 +105,24 @@ fi
 last_git_line=$(rg -n '^GIT status --porcelain' "$FIXTURE_ORDER_LOG" | tail -n 1 | cut -d: -f1)
 cargo_line=$(rg -n '^CARGO$' "$FIXTURE_ORDER_LOG" | cut -d: -f1)
 [[ -n "$last_git_line" && -n "$cargo_line" && "$last_git_line" -lt "$cargo_line" ]]
-echo "pinned-source fixtures passed: cold exact SHA, correct warm, wrong SHA/origin, dirty, pre-Cargo rejection"
+
+# An infrastructure-only action must not validate or fetch rs-json.
+shared="$fixture/shared-infra"
+mkdir -p "$shared/.infra/lib"
+cat >"$shared/.infra/lib/infra-tool.sh" <<'STUB_INFRA'
+#!/usr/bin/env bash
+printf '%s\n' invoked >"$FIXTURE_INFRA_LOG"
+STUB_INFRA
+chmod +x "$shared/.infra/lib/infra-tool.sh"
+export RS_INFRA_SHARED_ROOT="$shared"
+export RS_INFRA_TOOLS_BIN="$mock_bin/rs-infra-tools"
+export RS_INFRA_CACHE_DIR="$fixture/cache"
+touch "$RS_INFRA_TOOLS_BIN"
+chmod +x "$RS_INFRA_TOOLS_BIN"
+export FIXTURE_INFRA_LOG="$fixture/infra.log"
+export FIXTURE_GIT_MODE=wrong-sha
+git_count_before_unrelated=$(wc -l <"$FIXTURE_GIT_LOG")
+"$project/.infra/bootstrap.sh" .infra/bin/infra-tool.sh
+[[ -e "$FIXTURE_INFRA_LOG" ]]
+[[ "$(wc -l <"$FIXTURE_GIT_LOG")" == "$git_count_before_unrelated" ]]
+echo "pinned-source fixtures passed: cold exact SHA, correct warm, wrong SHA/origin, dirty, pre-Cargo rejection, unrelated action bypass"
