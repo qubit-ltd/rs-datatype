@@ -1347,10 +1347,7 @@ fn test_number_ref_approximate_big_integer_sticky_rounding_and_decimal_scales() 
     ];
     for (positive, expected_bits) in cases {
         let negative = -positive.clone();
-        for (value, bits) in [
-            (positive, expected_bits),
-            (negative, expected_bits | (1_u64 << 63)),
-        ] {
+        for (value, bits) in [(positive, expected_bits), (negative, expected_bits | (1_u64 << 63))] {
             let integer = NumberRef::from(&value);
             let expected = NumberRef::from(f64::from_bits(bits));
             assert_eq!(
@@ -1368,26 +1365,50 @@ fn test_number_ref_approximate_big_integer_sticky_rounding_and_decimal_scales() 
 
     for scale in -5_i64..=0 {
         let decimal = BigDecimal::new(BigInt::from(1_234_567_u32), scale);
-        let exact_integer =
-            BigInt::from(1_234_567_u32) * BigInt::from(10_u8).pow(scale.unsigned_abs() as u32);
+        let exact_integer = BigInt::from(1_234_567_u32) * BigInt::from(10_u8).pow(scale.unsigned_abs() as u32);
         let projected = exact_integer.to_f64().expect("fixture is finite");
         assert_eq!(
-            NumberRef::from(&decimal).compare(
-                NumberRef::from(projected),
-                NumericComparisonPolicy::Approximate
-            ),
+            NumberRef::from(&decimal).compare(NumberRef::from(projected), NumericComparisonPolicy::Approximate),
             Some(Ordering::Equal),
             "scale {scale}"
         );
     }
     let equivalent_scale_one = BigDecimal::new(BigInt::from(10_u8), 1);
     assert_eq!(
-        NumberRef::from(&equivalent_scale_one).compare(
-            NumberRef::from(1.0_f64),
-            NumericComparisonPolicy::Approximate
-        ),
+        NumberRef::from(&equivalent_scale_one).compare(NumberRef::from(1.0_f64), NumericComparisonPolicy::Approximate),
         Some(Ordering::Equal)
     );
+}
+
+/// Checks negative-scale decimal integers at, below, and above a binary64
+/// midpoint.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_negative_scale_decimal_midpoint_rounding() {
+    // 2^54 + 6 is 1,801,439,850,948,199 * 10. It is the exact midpoint
+    // between 2^54 + 4 and 2^54 + 8; the upper endpoint has an even bit pattern.
+    let midpoint_coefficient = BigInt::from(1_801_439_850_948_199_u64);
+    let cases = [
+        (&midpoint_coefficient - 1_u8, 0x434f_ffff_ffff_fffe_u64),
+        (midpoint_coefficient.clone(), 0x4350_0000_0000_0002),
+        (&midpoint_coefficient + 1_u8, 0x4350_0000_0000_0004),
+    ];
+
+    for (coefficient, expected_bits) in cases {
+        let decimal = BigDecimal::new(coefficient.clone(), -1);
+        let integer = NumberRef::from(&decimal);
+        let expected = NumberRef::from(f64::from_bits(expected_bits));
+        assert_eq!(
+            integer.compare(expected, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal),
+            "coefficient {coefficient}, expected bits {expected_bits:#018x}",
+        );
+        assert_eq!(
+            expected.compare(integer, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal),
+            "reversed comparison for coefficient {coefficient}, expected bits {expected_bits:#018x}",
+        );
+    }
 }
 
 /// Covers exact decimal comparisons on both sides of the materialization
