@@ -8,7 +8,7 @@
   "files": {
     ".infra/ci/local-path-dependencies.tsv": {
       "executable": false,
-      "sha256": "443cb7277fe910fae799a6cb714eca7eabf54a7756b0ca13394f2ed111fee760"
+      "sha256": "f5b1690f1f7ef48d8c6ab575e082af95cd93d74ce4f4e4686d96831ab090a4f5"
     },
     ".infra/bin/align-ci.sh": {
       "executable": true,
