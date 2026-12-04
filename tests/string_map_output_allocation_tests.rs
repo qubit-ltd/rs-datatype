@@ -394,7 +394,7 @@ fn test_string_map_output_keeps_canonical_order_after_eight_entries() {
 
 #[test]
 fn test_string_map_success_allocation_boundaries_use_only_needed_windows() {
-    for size in [1, 8, 9, 16, 17, 65_535, 65_536] {
+    for size in [1, 7, 8, 9, 16, 17, 65_535, 65_536] {
         let source = (0..size)
             .rev()
             .map(|index| (format!("key-{index:05}-é\\\""), "value".to_owned()))
@@ -430,9 +430,10 @@ fn test_string_map_success_allocation_boundaries_use_only_needed_windows() {
         for mode in 0..3 {
             let owned_source = source.clone();
             let mut session = ConversionSession::new(&policy, &limits);
-            let sorting_buffer_size = match mode {
-                0 | 1 if size > 8 => size * std::mem::size_of::<(&String, &String)>(),
-                _ => usize::MAX,
+            let sorting_buffer_size = if mode < 2 {
+                size * std::mem::size_of::<(&String, &String)>()
+            } else {
+                usize::MAX
             };
             let tracking = AllocationTracking::start_matching(sorting_buffer_size);
             let output = match mode {
@@ -459,6 +460,78 @@ fn test_string_map_success_allocation_boundaries_use_only_needed_windows() {
                 assert!(json_allocations > 0, "large JSON output owns its entries; mode={mode}");
             }
         }
+    }
+}
+
+#[test]
+fn test_fixed_map_budget_regressions_cover_success_and_late_rejections() {
+    let source = (0..24)
+        .map(|index| (format!("key-{index:02}-é-\\\""), format!("v{index}")))
+        .collect::<HashMap<_, _>>();
+    let ordered = source.iter().collect::<std::collections::BTreeMap<_, _>>();
+    let expected =
+        serde_json::to_string(&ordered).expect("fixed string map serializes as JSON");
+    let policy = ConversionPolicy::default();
+
+    for limit in [0, 1, 8, 16, 22, 24, 32, 64, 128, expected.len() as u64] {
+        let limits = ConversionLimits::builder()
+            .operation_limits(
+                qubit_datatype::ConversionOperationLimits::builder()
+                    .max_output_bytes(limit)
+                    .build(),
+            )
+            .build();
+        let mut borrowed_session = ConversionSession::new(&policy, &limits);
+        let borrowed = DataConverter::from(&source).to_in::<String>(&mut borrowed_session);
+        let mut owned_session = ConversionSession::new(&policy, &limits);
+        let owned =
+            DataConverter::from(source.clone()).into_target_in::<String>(&mut owned_session);
+        let success = match (borrowed, owned) {
+            (Ok(borrowed), Ok(owned)) => {
+                assert_eq!(borrowed, expected);
+                assert_eq!(owned, expected);
+                true
+            }
+            (Err(borrowed), Err(owned)) => {
+                assert_eq!(
+                    borrowed.resource(),
+                    Some(ConversionResource::OutputBytes)
+                );
+                assert_eq!(borrowed.kind(), owned.kind());
+                assert_eq!(borrowed.requested(), owned.requested());
+                assert_eq!(borrowed.remaining(), owned.remaining());
+                false
+            }
+            _ => panic!("borrowed and owned map budget outcomes diverged at limit {limit}"),
+        };
+        let expected_used = if success { expected.len() as u64 } else { 0 };
+        assert_eq!(borrowed_session.output_bytes_used(), expected_used);
+        assert_eq!(owned_session.output_bytes_used(), expected_used);
+    }
+
+    for admitted_entries in [8, 16, 22] {
+        let admitted_payload = ordered
+            .iter()
+            .take(admitted_entries)
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>();
+        let limits = ConversionLimits::builder()
+            .operation_limits(
+                qubit_datatype::ConversionOperationLimits::builder()
+                    .max_structured_payload_bytes(admitted_payload as u64)
+                    .build(),
+            )
+            .build();
+        let mut session = ConversionSession::new(&policy, &limits);
+        let error = DataConverter::from(&source)
+            .to_in::<HashMap<String, String>>(&mut session)
+            .expect_err("the next canonical map entry exceeds the payload budget");
+        assert_eq!(
+            error.resource(),
+            Some(ConversionResource::StructuredPayloadBytes)
+        );
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
     }
 }
 

@@ -256,7 +256,7 @@ pub(super) fn check_structured_text_limit(
 pub(super) fn string_map_to_json(value: &HashMap<String, String>) -> Value {
     let mut result = serde_json::Map::new();
     let prefix = canonical_string_map_prefix(value.iter());
-    if prefix.is_full() {
+    if value.len() > prefix.len() {
         let mut entries = value.iter().collect::<Vec<_>>();
         entries.sort_unstable_by_key(|(key, _)| *key);
         for (key, value) in entries {

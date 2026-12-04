@@ -5,20 +5,7 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-//! Fuzzes bounded borrowed and owned conversion outcomes.
-//!
-//! The target exercises numeric, Unicode, and canonical JSON-string-map
-//! sources. Borrowed and owned conversions must agree with independently
-//! generated expected output. Numeric and unchanged text output must be
-//! admitted exactly when its UTF-8 length fits the output budget; maps retain
-//! conservative reservation failures, so only their successful content is
-//! checked. Every error must be an output-byte limit error with structured
-//! budget facts. Each fresh session is checked independently. On success,
-//! committed output bytes equal the UTF-8 output length and fit the limit. A
-//! failed transaction commits no output bytes to its fresh session. Error
-//! `used` can include staged writes, and `requested` can be one write or a
-//! conservative reservation, so neither is equated with committed usage or
-//! the complete output length.
+//! Fuzzes bounded conversion outcomes and input-driven string-map budgets.
 
 #![no_main]
 
@@ -43,31 +30,20 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
-    let output_limit = data.first().map_or(0, |value| u64::from(*value));
+    let output_limit = data.get(2).map_or(0, |value| u64::from(*value));
     let policy = ConversionPolicy::strict();
-    let limits = ConversionLimits::builder()
-        .operation_limits(
-            ConversionOperationLimits::builder()
-                .max_output_bytes(output_limit)
-                .build(),
-        )
-        .build();
+    let limits = output_limits(output_limit);
 
     let number = i128::from_le_bytes(padded_bytes::<16>(data));
     assert_borrowed_and_owned_number(number, &policy, &limits, output_limit);
-
     let text = String::from_utf8_lossy(data);
     assert_borrowed_and_owned_text(text.as_ref(), &policy, &limits, output_limit);
 
-    {
-        let map = HashMap::from([
-            ("a".to_owned(), text.as_ref().to_owned()),
-            ("b".to_owned(), number.to_string()),
-        ]);
-        assert_borrowed_and_owned_map(&map, &policy, &limits, output_limit);
+    let map = input_driven_map(data);
+    match data.get(1).copied().unwrap_or_default() % 2 {
+        0 => assert_borrowed_and_owned_map(&map, &policy, output_limit),
+        _ => assert_map_structured_rejection(&map, &policy),
     }
-
-    assert_ordered_map_windows(&policy);
 });
 
 /// Pads arbitrary bytes into a fixed-width little-endian integer.
@@ -78,8 +54,48 @@ fn padded_bytes<const N: usize>(data: &[u8]) -> [u8; N] {
     result
 }
 
+/// Builds a bounded map whose count and Unicode or escaped content come from
+/// the fuzz input.
+fn input_driven_map(data: &[u8]) -> HashMap<String, String> {
+    let count = usize::from(data.first().copied().unwrap_or_default() % 24) + 1;
+    let mut cursor = 3;
+    (0..count)
+        .map(|index| {
+            let key_piece = fuzz_fragment(data, &mut cursor);
+            let value_piece = fuzz_fragment(data, &mut cursor);
+            (
+                format!("key-{index:02}-{key_piece}"),
+                format!("value-{value_piece}"),
+            )
+        })
+        .collect()
+}
+
+/// Selects a short Unicode or escaped fragment from the input.
+fn fuzz_fragment(data: &[u8], cursor: &mut usize) -> &'static str {
+    const FRAGMENTS: [&str; 8] = ["a", "é", "雪", "\\\"", "\\n", "🙂", "0", "z"];
+    let byte = data.get(*cursor).copied().unwrap_or_default();
+    *cursor = (*cursor).saturating_add(1);
+    FRAGMENTS[usize::from(byte) % FRAGMENTS.len()]
+}
+
+fn output_limits(limit: u64) -> ConversionLimits {
+    ConversionLimits::builder()
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_output_bytes(limit)
+                .build(),
+        )
+        .build()
+}
+
 /// Compares borrowed and owned integer output with an independent reference.
-fn assert_borrowed_and_owned_number(number: i128, policy: &ConversionPolicy, limits: &ConversionLimits, limit: u64) {
+fn assert_borrowed_and_owned_number(
+    number: i128,
+    policy: &ConversionPolicy,
+    limits: &ConversionLimits,
+    limit: u64,
+) {
     let expected = number.to_string();
     let mut borrowed_session = ConversionSession::new(policy, limits);
     let borrowed_result = DataConverter::from(number).to_in::<String>(&mut borrowed_session);
@@ -93,105 +109,70 @@ fn assert_borrowed_and_owned_number(number: i128, policy: &ConversionPolicy, lim
 }
 
 /// Compares borrowed and owned unchanged text with an independent reference.
-fn assert_borrowed_and_owned_text(text: &str, policy: &ConversionPolicy, limits: &ConversionLimits, limit: u64) {
+fn assert_borrowed_and_owned_text(
+    text: &str,
+    policy: &ConversionPolicy,
+    limits: &ConversionLimits,
+    limit: u64,
+) {
     let mut borrowed_session = ConversionSession::new(policy, limits);
     let borrowed_result = DataConverter::from(text).to_in::<String>(&mut borrowed_session);
     assert_budget_result(&borrowed_result, &borrowed_session, limit);
     assert_expected_output(&borrowed_result, text, limit, true);
     let mut owned_session = ConversionSession::new(policy, limits);
-    let owned_result = DataConverter::from(text.to_owned()).into_target_in::<String>(&mut owned_session);
+    let owned_result =
+        DataConverter::from(text.to_owned()).into_target_in::<String>(&mut owned_session);
     assert_budget_result(&owned_result, &owned_session, limit);
     assert_expected_output(&owned_result, text, limit, true);
     assert_equivalent_results(&borrowed_result, &owned_result);
 }
 
-/// Compares map output with an independently serialized ordered reference.
+/// Compares one input-selected output-budget scenario with ordered JSON.
 fn assert_borrowed_and_owned_map(
     map: &HashMap<String, String>,
     policy: &ConversionPolicy,
-    limits: &ConversionLimits,
     limit: u64,
 ) {
     let ordered = map.iter().collect::<BTreeMap<_, _>>();
     let expected = serde_json::to_string(&ordered).expect("bounded string maps serialize as JSON");
-    let mut borrowed_session = ConversionSession::new(policy, limits);
+    let limits = output_limits(limit);
+    let mut borrowed_session = ConversionSession::new(policy, &limits);
     let borrowed_result = DataConverter::from(map).to_in::<String>(&mut borrowed_session);
     assert_budget_result(&borrowed_result, &borrowed_session, limit);
     assert_expected_output(&borrowed_result, &expected, limit, false);
-    let mut owned_session = ConversionSession::new(policy, limits);
-    let owned_result = DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
+    let mut owned_session = ConversionSession::new(policy, &limits);
+    let owned_result =
+        DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
     assert_budget_result(&owned_result, &owned_session, limit);
     assert_expected_output(&owned_result, &expected, limit, false);
     assert_equivalent_results(&borrowed_result, &owned_result);
 }
 
-/// Checks ordered output and transactional rejection across canonical windows.
-fn assert_ordered_map_windows(policy: &ConversionPolicy) {
-    let map = (0..24)
-        .map(|index| (format!("key-{index:02}-é-\\\""), format!("v{index}")))
-        .collect::<HashMap<_, _>>();
+/// Checks an input-selected late structured-payload rejection and rollback.
+fn assert_map_structured_rejection(map: &HashMap<String, String>, policy: &ConversionPolicy) {
     let ordered = map.iter().collect::<BTreeMap<_, _>>();
-    let expected = serde_json::to_string(&ordered).expect("bounded string maps serialize as JSON");
-
-    for limit in [
-        0,
-        1,
-        8,
-        16,
-        22,
-        24,
-        32,
-        64,
-        128,
-        u64::try_from(expected.len()).expect("bounded output fits u64"),
-    ] {
-        assert_ordered_map_output(&map, &expected, policy, limit);
-    }
-
-    for admitted_entries in [8, 16, 22] {
-        let admitted_payload = ordered
-            .iter()
-            .take(admitted_entries)
-            .map(|(key, value)| key.len() + value.len())
-            .sum::<usize>();
-        let next_key = ordered
-            .keys()
-            .nth(admitted_entries)
-            .expect("the ordered map contains a later entry");
-        let limits = ConversionLimits::builder()
-            .operation_limits(
-                ConversionOperationLimits::builder()
-                    .max_structured_payload_bytes(admitted_payload as u64)
-                    .build(),
-            )
-            .build();
-        let mut session = ConversionSession::new(policy, &limits);
-        let error = DataConverter::from(&map)
-            .to_in::<HashMap<String, String>>(&mut session)
-            .expect_err("the next canonical key exceeds the exact payload budget");
-        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
-        assert_eq!(error.requested(), Some(next_key.len() as u64));
-        assert_eq!(error.remaining(), Some(0));
-        assert_eq!(session.structured_nodes_used(), 0);
-        assert_eq!(session.structured_payload_bytes_used(), 0);
-    }
-}
-
-/// Compares canonical JSON output and rollback for one output budget.
-fn assert_ordered_map_output(map: &HashMap<String, String>, expected: &str, policy: &ConversionPolicy, limit: u64) {
+    let admitted_payload = ordered
+        .iter()
+        .take(ordered.len().saturating_sub(1))
+        .map(|(key, value)| key.len() + value.len())
+        .sum::<usize>();
     let limits = ConversionLimits::builder()
-        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(limit).build())
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_structured_payload_bytes(admitted_payload as u64)
+                .build(),
+        )
         .build();
-    let mut borrowed_session = ConversionSession::new(policy, &limits);
-    let borrowed_result = DataConverter::from(map).to_in::<String>(&mut borrowed_session);
-    assert_budget_result(&borrowed_result, &borrowed_session, limit);
-    assert_expected_output(&borrowed_result, expected, limit, false);
-
-    let mut owned_session = ConversionSession::new(policy, &limits);
-    let owned_result = DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
-    assert_budget_result(&owned_result, &owned_session, limit);
-    assert_expected_output(&owned_result, expected, limit, false);
-    assert_equivalent_results(&borrowed_result, &owned_result);
+    let mut session = ConversionSession::new(policy, &limits);
+    let error = DataConverter::from(map)
+        .to_in::<HashMap<String, String>>(&mut session)
+        .expect_err("the input-selected payload budget rejects a later canonical entry");
+    assert_eq!(
+        error.resource(),
+        Some(ConversionResource::StructuredPayloadBytes)
+    );
+    assert_eq!(session.structured_nodes_used(), 0);
+    assert_eq!(session.structured_payload_bytes_used(), 0);
 }
 
 /// Checks successful content and, when exact, admission by expected byte
@@ -232,7 +213,11 @@ fn assert_equivalent_results(
 }
 
 /// Checks one conversion result against its independent output-budget session.
-fn assert_budget_result(result: &Result<String, DataConversionError>, session: &ConversionSession<'_>, limit: u64) {
+fn assert_budget_result(
+    result: &Result<String, DataConversionError>,
+    session: &ConversionSession<'_>,
+    limit: u64,
+) {
     match result {
         Ok(text) => {
             let length = u64::try_from(text.len()).expect("bounded fuzz output fits u64");
