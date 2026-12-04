@@ -7,6 +7,7 @@
 // =============================================================================
 //! Canonical serialization support for string maps.
 
+use std::collections::BinaryHeap;
 #[cfg(feature = "json")]
 use std::collections::HashMap;
 
@@ -19,6 +20,49 @@ use serde::ser::SerializeMap;
 
 const CANONICAL_PREFIX_CAPACITY: usize = 8;
 
+/// Visits ordered suffix windows, growing the selection buffer geometrically.
+///
+/// Each window contains the smallest keys greater than `last_key` that have
+/// not already been visited. This keeps early rejection memory proportional
+/// to the reached prefix while limiting full traversal to logarithmically many
+/// scans for successful large maps.
+pub(in crate::converter::data_converter) fn visit_canonical_string_map_after<'a, E>(
+    entries: impl IntoIterator<Item = (&'a String, &'a String)> + Clone,
+    last_key: &str,
+    mut visit: impl FnMut(&'a String, &'a String) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut capacity = CANONICAL_PREFIX_CAPACITY;
+    let mut last_key = last_key;
+    loop {
+        let mut selected = BinaryHeap::with_capacity(capacity);
+        for (key, value) in entries.clone() {
+            if key.as_str() <= last_key {
+                continue;
+            }
+            if selected.len() < capacity {
+                selected.push((key, value));
+            } else if selected.peek().is_some_and(|(largest, _)| key < *largest) {
+                selected.pop();
+                selected.push((key, value));
+            }
+        }
+        let mut window = selected.into_vec();
+        window.sort_unstable_by_key(|(key, _)| *key);
+        if window.is_empty() {
+            return Ok(());
+        }
+        let full_window = window.len() == capacity;
+        for (key, value) in window {
+            visit(key, value)?;
+            last_key = key;
+        }
+        if !full_window {
+            return Ok(());
+        }
+        capacity = capacity.saturating_mul(2);
+    }
+}
+
 /// A fixed-capacity lexicographic prefix of borrowed string-map entries.
 pub(in crate::converter::data_converter) struct CanonicalStringMapPrefix<'a> {
     /// Borrowed entries retained in ascending key order.
@@ -29,7 +73,9 @@ pub(in crate::converter::data_converter) struct CanonicalStringMapPrefix<'a> {
 
 impl<'a> CanonicalStringMapPrefix<'a> {
     /// Returns the ordered prefix entries.
-    pub(in crate::converter::data_converter) fn iter(&self) -> impl Iterator<Item = (&'a String, &'a String)> + '_ {
+    pub(in crate::converter::data_converter) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (&'a String, &'a String)> + '_ {
         self.entries[..self.len].iter().flatten().copied()
     }
 
@@ -73,8 +119,8 @@ pub(in crate::converter::data_converter) fn canonical_string_map_prefix<'a>(
         len: 0,
     };
     for (key, value) in entries {
-        let insertion =
-            prefix.entries[..prefix.len].partition_point(|entry| entry.is_some_and(|(existing, _)| existing < key));
+        let insertion = prefix.entries[..prefix.len]
+            .partition_point(|entry| entry.is_some_and(|(existing, _)| existing < key));
         if prefix.is_full() && insertion == prefix.len {
             continue;
         }
@@ -88,53 +134,11 @@ pub(in crate::converter::data_converter) fn canonical_string_map_prefix<'a>(
     prefix
 }
 
-/// Sorts entries whose keys follow an already-processed canonical key.
-///
-/// # Parameters
-///
-/// * `entries` - Borrowed map entries to filter and sort.
-/// * `last_key` - Exclusive lower key bound already processed.
-///
-/// # Returns
-///
-/// Borrowed entries with keys greater than `last_key`, sorted ascending.
-#[must_use]
-pub(in crate::converter::data_converter) fn sorted_string_map_entries_after<'a>(
-    entries: impl IntoIterator<Item = (&'a String, &'a String)>,
-    last_key: &str,
-) -> Vec<(&'a String, &'a String)> {
-    let mut entries = entries
-        .into_iter()
-        .filter(|(key, _)| key.as_str() > last_key)
-        .collect::<Vec<_>>();
-    entries.sort_unstable_by_key(|(key, _)| *key);
-    entries
-}
-
 /// Borrows a string map and serializes its entries in lexicographic key order.
 #[cfg(feature = "json")]
 pub(in crate::converter::data_converter) struct CanonicalStringMap<'a> {
     /// String map whose entries are serialized in canonical order.
     pub(in crate::converter::data_converter) value: &'a HashMap<String, String>,
-}
-
-/// Collects borrowed map entries in lexicographic key order.
-///
-/// # Parameters
-///
-/// * `value` - String map whose entries need canonical ordering.
-///
-/// # Returns
-///
-/// Borrowed entries sorted by ascending key.
-#[cfg(feature = "json")]
-#[must_use]
-pub(in crate::converter::data_converter) fn sorted_string_map_entries(
-    value: &HashMap<String, String>,
-) -> Vec<(&String, &String)> {
-    let mut entries = value.iter().collect::<Vec<_>>();
-    entries.sort_unstable_by_key(|(key, _)| *key);
-    entries
 }
 
 #[cfg(feature = "json")]
@@ -168,10 +172,9 @@ impl Serialize for CanonicalStringMap<'_> {
         }
         if prefix.is_full() && self.value.len() > prefix.len() {
             let last_prefix_key = prefix.last_key().expect("a full prefix contains an entry");
-            let suffix = sorted_string_map_entries_after(self.value.iter(), last_prefix_key);
-            for (key, value) in suffix {
-                map.serialize_entry(key, value)?;
-            }
+            visit_canonical_string_map_after(self.value.iter(), last_prefix_key, |key, value| {
+                map.serialize_entry(key, value)
+            })?;
         }
         map.end()
     }

@@ -43,12 +43,19 @@ struct CountingAllocator;
 
 thread_local! {
     static LARGE_ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    static MAX_ALLOCATION: Cell<Option<usize>> = const { Cell::new(None) };
+    static LAST_MAX_ALLOCATION: Cell<usize> = const { Cell::new(0) };
 }
 
 fn record_allocation(size: usize) {
     let _ = LARGE_ALLOCATIONS.try_with(|count| {
         if let Some(current) = count.get() {
             count.set(Some(current.saturating_add(usize::from(size >= 4 * 1024))));
+        }
+    });
+    let _ = MAX_ALLOCATION.try_with(|maximum| {
+        if let Some(current) = maximum.get() {
+            maximum.set(Some(current.max(size)));
         }
     });
 }
@@ -90,6 +97,7 @@ struct AllocationTracking {
 impl AllocationTracking {
     fn start() -> Self {
         let _ = LARGE_ALLOCATIONS.try_with(|count| count.set(Some(0)));
+        let _ = MAX_ALLOCATION.try_with(|maximum| maximum.set(Some(0)));
         Self { armed: true }
     }
 
@@ -97,6 +105,10 @@ impl AllocationTracking {
         let count = LARGE_ALLOCATIONS
             .try_with(|count| count.replace(None).unwrap_or(0))
             .unwrap_or(0);
+        let maximum = MAX_ALLOCATION
+            .try_with(|maximum| maximum.replace(None).unwrap_or(0))
+            .unwrap_or(0);
+        let _ = LAST_MAX_ALLOCATION.try_with(|last| last.set(maximum));
         self.armed = false;
         count
     }
@@ -124,7 +136,11 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     let owned_source = source.clone();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(StructuredConversionLimits::builder().max_map_entries(u64::MAX).build())
+        .structured_limits(
+            StructuredConversionLimits::builder()
+                .max_map_entries(u64::MAX)
+                .build(),
+        )
         .operation_limits(
             qubit_datatype::ConversionOperationLimits::builder()
                 .max_structured_nodes(2)
@@ -179,7 +195,10 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     assert_eq!(error.requested(), Some(1));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    assert_eq!(large_allocations, 0, "unexpected structured replay allocation count");
+    assert_eq!(
+        large_allocations, 0,
+        "unexpected structured replay allocation count"
+    );
 }
 
 #[test]
@@ -220,7 +239,10 @@ fn test_string_map_budget_rejection_keeps_canonical_suffix_priority() {
             .to_in::<HashMap<String, String>>(&mut session)
             .expect_err("the ninth canonical entry exceeds the payload budget");
 
-        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
+        assert_eq!(
+            error.resource(),
+            Some(ConversionResource::StructuredPayloadBytes)
+        );
         assert_eq!(error.requested(), Some(6));
         assert_eq!(error.remaining(), Some(0));
         assert_eq!(session.structured_nodes_used(), 0);
@@ -262,7 +284,10 @@ fn assert_output_budget_rejection_is_bounded(size: usize, mode: u8) {
     assert_eq!(session.output_bytes_used(), 0);
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
+    assert_eq!(
+        large_allocations, 0,
+        "unexpected allocation of at least 4 KiB"
+    );
 }
 
 #[test]
@@ -365,7 +390,11 @@ fn assert_large_map_is_rejected_without_large_allocation(limit: u64) {
         .collect::<HashMap<_, _>>();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(StructuredConversionLimits::builder().max_map_entries(limit).build())
+        .structured_limits(
+            StructuredConversionLimits::builder()
+                .max_map_entries(limit)
+                .build(),
+        )
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let tracking = AllocationTracking::start();
@@ -381,4 +410,275 @@ fn assert_large_map_is_rejected_without_large_allocation(limit: u64) {
 fn test_string_map_output_rejects_large_map_at_zero_and_one_limit_before_large_allocation() {
     assert_large_map_is_rejected_without_large_allocation(0);
     assert_large_map_is_rejected_without_large_allocation(1);
+}
+
+#[test]
+fn test_late_canonical_rejections_use_bounded_windows_for_large_maps() {
+    let source = (0..65_536)
+        .map(|index| (format!("key-{index:05}"), "x".to_owned()))
+        .collect::<HashMap<_, _>>();
+    let policy = ConversionPolicy::default();
+
+    let node_limits = ConversionLimits::builder()
+        .operation_limits(
+            qubit_datatype::ConversionOperationLimits::builder()
+                .max_structured_nodes(9)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &node_limits);
+    let tracking = AllocationTracking::start();
+    let error = DataConverter::from(&source)
+        .to_in::<HashMap<String, String>>(&mut session)
+        .expect_err("the ninth canonical value exceeds the node limit");
+    let large_allocations = tracking.finish();
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
+    assert_eq!(error.requested(), Some(1));
+    assert_eq!(error.remaining(), Some(0));
+    assert_eq!(
+        large_allocations, 0,
+        "canonical replay allocated a full suffix"
+    );
+
+    let payload_limits = ConversionLimits::builder()
+        .operation_limits(
+            qubit_datatype::ConversionOperationLimits::builder()
+                .max_structured_payload_bytes(89)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &payload_limits);
+    let tracking = AllocationTracking::start();
+    let error = DataConverter::from(&source)
+        .to_in::<HashMap<String, String>>(&mut session)
+        .expect_err("the ninth canonical value exceeds the payload limit");
+    let large_allocations = tracking.finish();
+    assert_eq!(
+        error.resource(),
+        Some(ConversionResource::StructuredPayloadBytes)
+    );
+    assert_eq!(error.requested(), Some(1));
+    assert_eq!(error.remaining(), Some(0));
+    assert_eq!(
+        large_allocations, 0,
+        "canonical replay allocated a full suffix"
+    );
+
+    let output_limits = ConversionLimits::builder()
+        .operation_limits(
+            qubit_datatype::ConversionOperationLimits::builder()
+                .max_output_bytes(128)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &output_limits);
+    let tracking = AllocationTracking::start();
+    let error = DataConverter::from(&source)
+        .to_in::<String>(&mut session)
+        .expect_err("the ninth canonical output entry exceeds the output limit");
+    let large_allocations = tracking.finish();
+    assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
+    assert_eq!(error.requested(), Some(129));
+    assert_eq!(error.remaining(), Some(128));
+    assert_eq!(
+        large_allocations, 0,
+        "canonical serialization allocated a full suffix"
+    );
+}
+
+#[test]
+fn test_large_string_map_output_is_canonical_when_the_limit_allows_success() {
+    let source = (0..65_536)
+        .rev()
+        .map(|index| (format!("key-{index:05}"), "x".to_owned()))
+        .collect::<HashMap<_, _>>();
+    let expected = format!(
+        "{{{}}}",
+        (0..65_536)
+            .map(|index| format!("\"key-{index:05}\":\"x\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::builder()
+        .operation_limits(
+            qubit_datatype::ConversionOperationLimits::builder()
+                .max_output_bytes(u64::MAX)
+                .build(),
+        )
+        .build();
+    let mut session = ConversionSession::new(&policy, &limits);
+
+    assert_eq!(
+        DataConverter::from(&source).to_in::<String>(&mut session),
+        Ok(expected)
+    );
+}
+
+#[test]
+fn test_borrowed_sparse_string_map_materialization_ignores_spare_capacity() {
+    let mut source = HashMap::with_capacity(65_536);
+    source.insert("key".to_owned(), "value".to_owned());
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::default();
+
+    let mut session = ConversionSession::new(&policy, &limits);
+    let tracking = AllocationTracking::start();
+    let copied = DataConverter::from(&source)
+        .to_in::<HashMap<String, String>>(&mut session)
+        .expect("the single populated entry is within default limits");
+    let allocations = tracking.finish();
+    assert_eq!(copied, source);
+    assert_eq!(
+        allocations,
+        0,
+        "sparse map copy allocated storage sized to its capacity; peak request {} bytes",
+        LAST_MAX_ALLOCATION.with(Cell::get)
+    );
+    assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
+
+    let mut session = ConversionSession::new(&policy, &limits);
+    let tracking = AllocationTracking::start();
+    let copied = DataConverter::from(&source)
+        .into_target_in::<HashMap<String, String>>(&mut session)
+        .expect("borrowed target conversion should copy the populated entry");
+    let allocations = tracking.finish();
+    assert_eq!(copied, source);
+    assert_eq!(
+        allocations, 0,
+        "borrowed target conversion used a large-capacity clone"
+    );
+    assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
+
+    let mut session = ConversionSession::new(&policy, &limits);
+    let tracking = AllocationTracking::start();
+    let json = DataConverter::from(&source)
+        .to_in::<serde_json::Value>(&mut session)
+        .expect("a sparse borrowed map should materialize as JSON");
+    let allocations = tracking.finish();
+    assert_eq!(json["key"], "value");
+    assert_eq!(
+        allocations, 0,
+        "StringMap to JSON cloned the full source map"
+    );
+    assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
+
+    let mut session = ConversionSession::new(&policy, &limits);
+    let tracking = AllocationTracking::start();
+    let json = DataConverter::from(&source)
+        .into_target_in::<serde_json::Value>(&mut session)
+        .expect("borrowed consumed conversion should materialize as JSON");
+    let allocations = tracking.finish();
+    assert_eq!(json["key"], "value");
+    assert_eq!(
+        allocations, 0,
+        "borrowed consumed conversion cloned the full map"
+    );
+    assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
+
+    let mut session = ConversionSession::new(&policy, &limits);
+    let tracking = AllocationTracking::start();
+    let reused = DataConverter::from(source)
+        .into_target_in::<HashMap<String, String>>(&mut session)
+        .expect("owned target conversion should transfer its map");
+    let allocations = tracking.finish();
+    assert_eq!(reused.len(), 1);
+    assert_eq!(
+        allocations, 0,
+        "owned map conversion unexpectedly allocated"
+    );
+    assert_eq!(LAST_MAX_ALLOCATION.with(Cell::get), 0);
+}
+
+#[test]
+fn test_borrowed_nested_json_materialization_uses_effective_entries() {
+    let mut outer = serde_json::Map::with_capacity(65_536);
+    let mut inner = serde_json::Map::with_capacity(65_536);
+    inner.insert(
+        "number".to_owned(),
+        serde_json::json!(12345678901234567890_u64),
+    );
+    outer.insert("nested".to_owned(), serde_json::Value::Object(inner));
+    let source = serde_json::Value::Object(outer);
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::default();
+
+    for consume in [false, true] {
+        let mut session = ConversionSession::new(&policy, &limits);
+        let tracking = AllocationTracking::start();
+        let copied = if consume {
+            DataConverter::from(&source).into_target_in::<serde_json::Value>(&mut session)
+        } else {
+            DataConverter::from(&source).to_in::<serde_json::Value>(&mut session)
+        }
+        .expect("the small nested JSON tree is within default limits");
+        let allocations = tracking.finish();
+        assert_eq!(copied, source);
+        assert_eq!(
+            allocations, 0,
+            "JSON copy allocated using spare object capacity"
+        );
+        assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_deep_json_conversion_and_teardown_on_one_mib_stack_subprocess() {
+    const CHILD_MARKER: &str = "RS_DATATYPE_DEEP_JSON_CHILD";
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        std::thread::Builder::new()
+            .name("bounded-json-conversion".to_owned())
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                use qubit_json::value::SafeJsonValue;
+
+                for object_layer in [false, true] {
+                    let mut source = serde_json::Value::Null;
+                    for index in 0..3_999 {
+                        source = if object_layer {
+                            serde_json::Value::Object(serde_json::Map::from_iter([(
+                                format!("k{index}"),
+                                source,
+                            )]))
+                        } else {
+                            serde_json::Value::Array(vec![source])
+                        };
+                    }
+                    let source = SafeJsonValue::new(source);
+                    let limits = ConversionLimits::builder()
+                        .structured_limits(
+                            StructuredConversionLimits::builder()
+                                .max_depth(4_000)
+                                .build(),
+                        )
+                        .build();
+                    let policy = ConversionPolicy::default();
+                    let mut session = ConversionSession::new(&policy, &limits);
+                    let converted = DataConverter::from(source.as_value())
+                        .to_in::<serde_json::Value>(&mut session)
+                        .expect("deep borrowed JSON conversion should complete iteratively");
+                    let converted = SafeJsonValue::new(converted);
+                    assert_eq!(session.structured_nodes_used(), 4_000);
+                    drop(converted);
+                    drop(source);
+                }
+            })
+            .expect("bounded-stack worker should start")
+            .join()
+            .expect("deep conversion should not overflow its bounded stack");
+        return;
+    }
+
+    let status = std::process::Command::new(std::env::current_exe().expect("test executable path"))
+        .arg("--exact")
+        .arg("test_deep_json_conversion_and_teardown_on_one_mib_stack_subprocess")
+        .arg("--nocapture")
+        .env(CHILD_MARKER, "1")
+        .status()
+        .expect("deep conversion subprocess should start");
+    assert!(
+        status.success(),
+        "bounded-stack conversion subprocess failed: {status}"
+    );
 }
