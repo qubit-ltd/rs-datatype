@@ -81,9 +81,12 @@ The default `max_depth` is 128, so depth 129 normally reports
 boundary, raise the structural limit, for example:
 
 ```rust
+use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+
 let limits = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
+assert_eq!(limits.structured().max_depth(), 150);
 ```
 
 With that setting, depth 129 materialized values pass structural admission,

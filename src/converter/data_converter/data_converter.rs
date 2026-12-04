@@ -73,13 +73,15 @@ macro_rules! data_converter_data_type_match {
 ///
 /// Conversion profiles control normalization and conversion choices; they do
 /// not make every target use the same numeric lexer. In particular,
-/// `BigDecimal` preserves the spellings accepted by its parser, including
-/// `"12_34"`, `"1__2"`, `"12_"`, and `"1_2.5"`, under strict, lossy, and
-/// environment-friendly profiles. Fixed-width integer targets and `BigInt`
-/// reject these underscore spellings, but accept decimal and exponent notation.
-/// In decimal mantissas, a sign is allowed only before the mantissa digits;
-/// for example, `"-.5"` is valid while `".-1"` is invalid. A sign after `e`
-/// or `E` follows the exponent grammar, so `"1e-2"` and `"1e+2"` are valid.
+/// `BigDecimal` accepts the listed underscore spellings `"12_34"`, `"1__2"`,
+/// `"12_"`, and `"1_2.5"` under strict, lossy, and environment-friendly
+/// profiles. This compatibility claim is limited to those forms; parsing a
+/// `BigDecimal` directly may accept other spellings that the converter rejects.
+/// Fixed-width integer targets and `BigInt` reject these underscore spellings,
+/// but accept decimal and exponent notation. In decimal mantissas, a sign may
+/// appear only as the first character of the whole mantissa, so `"-.5"` is
+/// valid while `".-1"` is rejected. A sign after `e` or `E` follows exponent
+/// syntax, so `"1e-2"` and `"1e+2"` are valid.
 /// Acceptance depends on the fractional-to-integer policy and the target
 /// range: exact integral values are accepted by the strict profile, while
 /// truncation requires an explicit policy. Successful conversion is not an

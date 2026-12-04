@@ -24,6 +24,8 @@ use qubit_datatype::InvalidValueReason;
 use qubit_datatype::StructuredConversionLimits;
 #[cfg(feature = "json")]
 use serde_json::Value;
+#[cfg(feature = "json")]
+use std::collections::HashMap;
 
 /// A target that delegates conversion without re-admitting its source.
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +74,57 @@ impl DataTypeOf for JsonValueDelegation {
 impl DataConversionTarget for JsonValueDelegation {
     fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
         input.convert::<Value>().map(Self)
+    }
+}
+
+/// A StringMap target that delegates to its matching JSON descriptor.
+#[cfg(feature = "json")]
+#[derive(Debug, PartialEq)]
+struct StringMapJsonDelegation(Value);
+
+#[cfg(feature = "json")]
+impl DataTypeOf for StringMapJsonDelegation {
+    const DATA_TYPE: DataType = DataType::Json;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for StringMapJsonDelegation {
+    fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        input.convert::<Value>().map(Self)
+    }
+}
+
+/// A StringMap target that delegates to its matching map descriptor.
+#[cfg(feature = "json")]
+#[derive(Debug, PartialEq)]
+struct StringMapDelegation(HashMap<String, String>);
+
+#[cfg(feature = "json")]
+impl DataTypeOf for StringMapDelegation {
+    const DATA_TYPE: DataType = DataType::StringMap;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for StringMapDelegation {
+    fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        input.convert::<HashMap<String, String>>().map(Self)
+    }
+}
+
+/// A deliberately mismatched StringMap target used to check rejection accounting.
+#[cfg(feature = "json")]
+#[derive(Debug)]
+struct WrongStringMapDelegation;
+
+#[cfg(feature = "json")]
+impl DataTypeOf for WrongStringMapDelegation {
+    const DATA_TYPE: DataType = DataType::StringMap;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for WrongStringMapDelegation {
+    fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        input.convert::<Value>().map(|_| Self)
     }
 }
 
@@ -305,6 +358,115 @@ fn test_json_descriptor_delegation_accounts_original_value_once() {
         assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
         assert_eq!(error.remaining(), Some(0));
         assert_eq!(session.structured_nodes_used(), 2);
+    }
+}
+
+/// All admitted materialized JSON and StringMap descriptors charge their source once.
+#[cfg(feature = "json")]
+#[test]
+fn test_matching_structured_descriptor_delegations_charge_source_once() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::default();
+    let value = serde_json::json!([0]);
+    let mut map = HashMap::new();
+    map.insert("k".to_owned(), "v".to_owned());
+
+    for consuming in [false, true] {
+        let mut json_session = ConversionSession::new(&policy, &limits);
+        let json_result = if consuming {
+            DataConverter::from(value.clone())
+                .into_target_in::<JsonValueDelegation>(&mut json_session)
+        } else {
+            DataConverter::from(&value).to_in::<JsonValueDelegation>(&mut json_session)
+        };
+        assert_eq!(json_result, Ok(JsonValueDelegation(value.clone())));
+        assert_eq!(json_session.structured_nodes_used(), 2);
+        assert_eq!(json_session.structured_payload_bytes_used(), 1);
+
+        let mut json_map_session = ConversionSession::new(&policy, &limits);
+        let json_map_result = if consuming {
+            DataConverter::from(map.clone())
+                .into_target_in::<StringMapJsonDelegation>(&mut json_map_session)
+        } else {
+            DataConverter::from(&map).to_in::<StringMapJsonDelegation>(&mut json_map_session)
+        };
+        assert_eq!(
+            json_map_result,
+            Ok(StringMapJsonDelegation(serde_json::json!({"k": "v"})))
+        );
+        assert_eq!(json_map_session.structured_nodes_used(), 2);
+        assert_eq!(json_map_session.structured_payload_bytes_used(), 2);
+
+        let mut map_session = ConversionSession::new(&policy, &limits);
+        let map_result = if consuming {
+            DataConverter::from(map.clone()).into_target_in::<StringMapDelegation>(&mut map_session)
+        } else {
+            DataConverter::from(&map).to_in::<StringMapDelegation>(&mut map_session)
+        };
+        assert_eq!(map_result, Ok(StringMapDelegation(map.clone())));
+        assert_eq!(map_session.structured_nodes_used(), 2);
+        assert_eq!(map_session.structured_payload_bytes_used(), 2);
+    }
+}
+
+/// A rejected descriptor mismatch preserves only source admission usage.
+#[cfg(feature = "json")]
+#[test]
+fn test_string_map_wrong_delegation_preserves_admission_usage() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::default();
+    let mut map = HashMap::new();
+    map.insert("k".to_owned(), "v".to_owned());
+
+    for consuming in [false, true] {
+        let mut wrong_session = ConversionSession::new(&policy, &limits);
+        let error = if consuming {
+            DataConverter::from(map.clone())
+                .into_target_in::<WrongStringMapDelegation>(&mut wrong_session)
+        } else {
+            DataConverter::from(&map).to_in::<WrongStringMapDelegation>(&mut wrong_session)
+        }
+        .expect_err("the delegated Value descriptor differs from the outer StringMap descriptor");
+        assert_eq!(
+            error.kind(),
+            qubit_datatype::DataConversionErrorKind::Unsupported
+        );
+        assert_eq!(error.from_type(), Some(DataType::StringMap));
+        assert_eq!(error.to_type(), DataType::StringMap);
+        assert_eq!(wrong_session.structured_nodes_used(), 2);
+        assert_eq!(wrong_session.structured_payload_bytes_used(), 2);
+
+        let mut correct_session = ConversionSession::new(&policy, &limits);
+        let result = if consuming {
+            DataConverter::from(map.clone())
+                .into_target_in::<StringMapDelegation>(&mut correct_session)
+        } else {
+            DataConverter::from(&map).to_in::<StringMapDelegation>(&mut correct_session)
+        };
+        assert_eq!(result, Ok(StringMapDelegation(map.clone())));
+        assert_eq!(correct_session.structured_nodes_used(), 2);
+        assert_eq!(correct_session.structured_payload_bytes_used(), 2);
+    }
+}
+
+/// Delegating text JSON to Value charges the decoded structure once.
+#[cfg(feature = "json")]
+#[test]
+fn test_text_json_value_delegation_charges_actual_decode() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::default();
+
+    for consuming in [false, true] {
+        let mut session = ConversionSession::new(&policy, &limits);
+        let result = if consuming {
+            DataConverter::from("[0]".to_owned())
+                .into_target_in::<JsonValueDelegation>(&mut session)
+        } else {
+            DataConverter::from("[0]").to_in::<JsonValueDelegation>(&mut session)
+        };
+        assert_eq!(result, Ok(JsonValueDelegation(serde_json::json!([0]))));
+        assert_eq!(session.structured_nodes_used(), 2);
+        assert_eq!(session.structured_payload_bytes_used(), 1);
     }
 }
 

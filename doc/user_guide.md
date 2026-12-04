@@ -92,18 +92,21 @@ calling `to_with` is sufficient because each call creates a fresh session.
 
 Conversion profiles select normalization and conversion behavior, such as
 trimming text or allowing a precision-losing conversion. They do not impose one
-shared lexer on every target type. `BigDecimal` accepts the underscore forms
-supported by its parser under all three profiles: `"12_34"`, `"1__2"`,
-`"12_"`, and `"1_2.5"`. The same text is invalid integer syntax for fixed-width
-integer targets and `BigInt`, so those targets return `InvalidSyntax`.
+shared lexer on every target type. The converter accepts these listed
+`BigDecimal` underscore spellings under all three profiles: `"12_34"`,
+`"1__2"`, `"12_"`, and `"1_2.5"`. This compatibility claim is limited to
+those forms; direct parsing by the `BigDecimal` dependency may accept other
+spellings that the converter rejects. The same listed text is invalid integer
+syntax for fixed-width integer targets and `BigInt`, so those targets return
+`InvalidSyntax`.
 
-In decimal mantissas, an optional sign belongs at the beginning: `"-.5"` is
-valid, but `".-1"` is rejected. Exponent signs follow the exponent grammar, so
-`"1e-2"` and `"1e+2"` are valid. These rules hold across the strict, lossy, and
-environment-friendly profiles; normalization such as trimming does not move a
-sign into a valid position.
+In decimal mantissas, a sign may appear only as the first character of the
+whole mantissa: `"-.5"` is valid, but `".-1"` is rejected. Exponent signs
+follow exponent syntax, so `"1e-2"` and `"1e+2"` are valid. These rules hold
+across the strict, lossy, and environment-friendly profiles; normalization
+such as trimming does not move a sign into a valid position.
 
-This target-specific behavior preserves the existing `BigDecimal` parser
+This target-specific behavior preserves the listed `BigDecimal` parser
 compatibility while keeping integer syntax explicit. Choosing `lossy()` or
 `env_friendly()` does not change which numeric spellings each target parser
 accepts.
@@ -315,15 +318,20 @@ provides `from_type()`, `to_type()`, `source()`, JSON helpers (with `json`), and
 transactional `write_string`. The old unsafe delegation methods are no longer
 part of the API, and raw admission/accounting operations remain internal.
 
-For a materialized `Json` source targeted as `Json`, or a `StringMap` source
-targeted as `StringMap` or `Json`, the framework has already charged the
-original structure before calling the target. Delegating that same value with
-`input.convert::<Value>()` does not charge it again. By contrast,
-`decode_json()` charges the decoded structure and payload as part of decoding;
-`account_json_value()` charges a materialized value as part of that helper call.
-The accounting helper commits only on success, while successful decode charges
-remain if later target work fails. These structural node and payload budgets
-are separate from source text bytes and from the top-level item budget.
+For a materialized `Json` source targeted as `Json`, and a `StringMap` source
+targeted as `Json` or `StringMap`, the framework has already admitted and
+charged the original structure before calling the target. The matching
+delegations are `Json` and `StringMap` to `serde_json::Value`, and `StringMap`
+to `HashMap<String, String>`. Delegating that same source does not repeat its
+top-level admission or original-value structural charge. This applies only to
+the same source value; destination work actually performed still follows its
+existing accounting rules. In particular, `decode_json()` charges the decoded
+structure and payload as part of decoding, `encode_json()` charges its encoded
+value and output, and `account_json_value()` charges a materialized value as
+part of that helper call. The accounting helper commits only on success, while
+successful decode charges remain if later target work fails. These structural
+node and payload budgets are separate from source text bytes and from the
+top-level item budget.
 
 `encode_json()` charges the encoded value's structure and actual UTF-8 output
 bytes only when encoding succeeds. If a custom target later returns an error,
@@ -539,9 +547,12 @@ If the application should apply the deserializer's own boundary, configure a
 larger structural limit first:
 
 ```rust
+use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+
 let limits = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
+assert_eq!(limits.structured().max_depth(), 150);
 ```
 
 ```rust

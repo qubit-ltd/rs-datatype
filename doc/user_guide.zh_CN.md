@@ -81,16 +81,17 @@ fn main() -> Result<(), DataConversionError> {
 ### Profile 与数值文本语法
 
 转换 profile 用于选择文本规范化和转换行为，例如是否 trim，或是否允许精度损失；它们不会
-让所有目标类型共用同一套数值词法规则。`BigDecimal` 在三种 profile 下都会接受其解析器原本
-支持的下划线形式：`"12_34"`、`"1__2"`、`"12_"` 和 `"1_2.5"`。固定宽度整数和 `BigInt`
-目标会把这些文本视为无效整数语法，并返回 `InvalidSyntax`。
+让所有目标类型共用同一套数值词法规则。转换器在三种 profile 下会接受以下列出的
+`BigDecimal` 下划线形式：`"12_34"`、`"1__2"`、`"12_"` 和 `"1_2.5"`。此处的兼容性
+承诺仅限这些形式；直接调用 `BigDecimal` 依赖进行解析时可能接受转换器会拒绝的其他拼写。
+固定宽度整数和 `BigInt` 目标会把上述文本视为无效整数语法，并返回 `InvalidSyntax`。
 
-十进制尾数的符号只能放在开头，例如 `"-.5"` 合法，`".-1"` 会被拒绝。
-指数部分遵循自己的语法，因此 `"1e-2"` 和 `"1e+2"` 都合法。严格、宽松和
+十进制尾数的符号只能作为整个尾数的首字符，例如 `"-.5"` 合法，`".-1"` 会被拒绝。
+指数符号则遵循指数语法，因此 `"1e-2"` 和 `"1e+2"` 都合法。严格、宽松和
 环境变量友好型 profile 都遵循这些规则；trim 等文本规范化不会把错误位置的
 符号变成合法输入。
 
-这种按目标类型区分的行为保留了 `BigDecimal` 解析器的既有兼容性，同时明确了整数语法。
+这种按目标类型区分的行为保留了列出的 `BigDecimal` 解析器兼容形式，同时明确了整数语法。
 选择 `lossy()` 或 `env_friendly()` 不会改变各目标解析器接受的数值拼写。
 
 ### 为数值转换设置资源上限
@@ -271,9 +272,11 @@ fn main() -> Result<(), DataConversionError> {
 封装还提供 `from_type()`、`to_type()`、`source()`，以及 JSON 辅助方法（启用 `json` 时）和事务式
 `write_string`。旧的不安全委托方法已不再属于 API，原始准入和记账操作仍保持内部可见。
 
-对于物化后的 `Json` 来源转为 `Json`，以及 `StringMap` 来源转为 `StringMap` 或 `Json`，
-框架会在调用目标前为原始结构计费。此时通过 `input.convert::<Value>()` 委托同一个值不会重复扣减。
-而 `decode_json()` 会在解码过程中为生成的结构和载荷计费；`account_json_value()` 则在 helper
+对于物化后的 `Json` 来源转为 `Json`，以及 `StringMap` 来源转为 `Json` 或 `StringMap`，
+框架会在调用目标前完成原值结构准入和计费。对应委托目标分别是 `serde_json::Value`（`Json` 或
+`StringMap` 来源）和 `HashMap<String, String>`（`StringMap` 来源）。委托同一个来源不会再次执行其
+顶层准入或重复扣除原值结构；目标实际执行的工作仍按现有规则记账。例如，`decode_json()` 会在解码过程中
+为生成的结构和载荷计费，`encode_json()` 会为编码值及输出计费，而 `account_json_value()` 则在 helper
 调用时为传入的物化值计费。显式结构记账只有成功后才提交；解码成功产生的扣减会保留，即使目标随后报错。
 结构节点和载荷预算与来源文本字节、顶层条目预算相互独立。
 
@@ -449,9 +452,12 @@ serde_json = "1.0"
 `StructuredDepth`。若应用需要观察解码器自身的深度边界，应先提高结构深度上限：
 
 ```rust
+use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+
 let limits = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
+assert_eq!(limits.structured().max_depth(), 150);
 ```
 
 ```rust
