@@ -60,6 +60,11 @@ def _config_target_entries(
                 raise CheckError(f"Cargo config {resolved} has an invalid include optional flag")
         else:
             raise CheckError(f"Cargo config {resolved} has an unsupported include entry")
+        if not include_path.endswith(".toml"):
+            raise CheckError(
+                f"Cargo config {resolved} includes non-.toml path {include_path!r}; "
+                "Cargo include paths must end in .toml"
+            )
         included_path = (resolved.parent / include_path).resolve()
         if not included_path.exists() and optional:
             continue
