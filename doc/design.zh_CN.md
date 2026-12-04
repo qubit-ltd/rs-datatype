@@ -56,6 +56,7 @@ JSON 编码器，保持规范键顺序和原有预算行为。
 深度 129 会报告反序列化错误。默认 `max_depth` 为 128，因此深度 129 会先报告 `StructuredDepth`。
 若要观察文本反序列化器的边界，可先将上限配置为 150：
 
+<!-- rust-example-test -->
 ```rust
 use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
 
