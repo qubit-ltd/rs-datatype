@@ -1338,22 +1338,32 @@ fn test_number_ref_comparison_large_big_integer_floats() {
 fn test_number_ref_approximate_big_integer_sticky_rounding_and_decimal_scales() {
     let base = BigInt::from(1_u8) << 128_usize;
     let midpoint = &base + (BigInt::from(1_u8) << 75_usize);
-    let upper = &midpoint + (BigInt::from(1_u8) << 63_usize);
-    let positive_expected = NumberRef::from(f64::from_bits(0x47f0_0000_0000_0001));
-    let negative_expected = NumberRef::from(f64::from_bits(0xc7f0_0000_0000_0001));
-    for (value, expected) in [
-        (upper.clone(), positive_expected),
-        (-upper.clone(), negative_expected),
-    ] {
-        let integer = NumberRef::from(&value);
-        assert_eq!(
-            integer.compare(expected, NumericComparisonPolicy::Approximate),
-            Some(Ordering::Equal)
-        );
-        assert_eq!(
-            expected.compare(integer, NumericComparisonPolicy::Approximate),
-            Some(Ordering::Equal)
-        );
+    let half_ulp = BigInt::from(1_u8) << 75_usize;
+    let epsilon = BigInt::from(1_u8) << 63_usize;
+    let cases = [
+        (&midpoint - &epsilon, 0x47f0_0000_0000_0000_u64),
+        (midpoint, 0x47f0_0000_0000_0000),
+        (&base + half_ulp + epsilon, 0x47f0_0000_0000_0001),
+    ];
+    for (positive, expected_bits) in cases {
+        let negative = -positive.clone();
+        for (value, bits) in [
+            (positive, expected_bits),
+            (negative, expected_bits | (1_u64 << 63)),
+        ] {
+            let integer = NumberRef::from(&value);
+            let expected = NumberRef::from(f64::from_bits(bits));
+            assert_eq!(
+                integer.compare(expected, NumericComparisonPolicy::Approximate),
+                Some(Ordering::Equal),
+                "integer {value}, expected f64 bits {bits:#018x}",
+            );
+            assert_eq!(
+                expected.compare(integer, NumericComparisonPolicy::Approximate),
+                Some(Ordering::Equal),
+                "reversed comparison for integer {value}, expected f64 bits {bits:#018x}",
+            );
+        }
     }
 
     for scale in -5_i64..=0 {
