@@ -249,6 +249,36 @@ def config_self_test() -> None:
             should_run, _ = resolve_targets(project, env, host)
             if should_run != expected: raise CheckError(f"config case {name} expected run={expected}, got {should_run}")
             print(f"PASS Cargo config case: {name}")
+        # The configured cross target must be selected independently of the
+        # simulated host. In particular, the AArch64 sample must not become
+        # native merely because the runner itself is AArch64.
+        for simulated_host in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+            cross_target = next(
+                target
+                for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
+                if target != simulated_host
+            )
+            resolver_cases = (
+                ("pure cross", f'[build]\ntarget = ["{cross_target}"]\n', {}, False),
+                ("environment cross override", f'[build]\ntarget = "{simulated_host}"\n', {"CARGO_BUILD_TARGET": cross_target}, False),
+                ("host plus cross", f'[build]\ntarget = ["{simulated_host}", "{cross_target}"]\n', {}, True),
+            )
+            for name, content, overrides, expected in resolver_cases:
+                write(config, content)
+                case_env = {"CARGO_HOME": str(home), **overrides}
+                selected, _ = configured_target(project, case_env)
+                should_run, _ = resolve_targets(project, case_env, simulated_host)
+                if should_run != expected or cross_target not in selected:
+                    raise CheckError(
+                        f"config case {name} for host {simulated_host} selected {selected}, run={should_run}"
+                    )
+                print(f"PASS Cargo config case: {name} (host {simulated_host}, cross {cross_target})")
+            write(config, f'include = ["included.toml"]\n')
+            write(project / ".cargo" / "included.toml", f'[build]\ntarget = ["{cross_target}"]\n')
+            selected, _ = configured_target(project, {"CARGO_HOME": str(home)})
+            if selected != [cross_target] or resolve_targets(project, {"CARGO_HOME": str(home)}, simulated_host)[0]:
+                raise CheckError(f"included cross target collided with host {simulated_host}: {selected}")
+            print(f"PASS Cargo config case: included cross array (host {simulated_host}, cross {cross_target})")
         config = project / ".cargo" / "config.toml"
         write(home / "config.toml", '[build]\ntarget = "aarch64-unknown-linux-gnu"\n')
         write(config, '[build]\ntarget = "x86_64-unknown-linux-gnu"\n')
@@ -330,10 +360,13 @@ def config_self_test() -> None:
 
         # Mirror Cargo's two distinct merge rules and ensure env selection does
         # not hide a bad included layer, even when that environment target is cross.
+        oracle_cross = next(
+            target for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu") if target != host
+        )
         for label, earlier, later in (
-            ("string then array", 'target = "aarch64-unknown-linux-gnu"', 'target = ["x86_64-unknown-linux-gnu"]'),
-            ("array then string", 'target = ["aarch64-unknown-linux-gnu"]', 'target = "x86_64-unknown-linux-gnu"'),
-            ("empty array then string", 'target = []', 'target = "x86_64-unknown-linux-gnu"'),
+            ("string then array", f'target = "{oracle_cross}"', f'target = ["{host}"]'),
+            ("array then string", f'target = ["{oracle_cross}"]', f'target = "{host}"'),
+            ("empty array then string", 'target = []', f'target = "{host}"'),
         ):
             write(oracle_root / "included.toml", f"[build]\n{earlier}\n")
             write(oracle_root / ".cargo" / "config.toml", f'include = ["../included.toml"]\n[build]\n{later}\n')
@@ -358,9 +391,9 @@ def config_self_test() -> None:
             ("explicit host", None, f'[build]\ntarget = "{host}"\n'),
             ("host tuple", None, '[build]\ntarget = "host-tuple"\n'),
             ("empty array", None, '[build]\ntarget = []\n'),
-            ("host plus cross", None, f'[build]\ntarget = ["{host}", "aarch64-unknown-linux-gnu"]\n'),
-            ("pure cross", None, '[build]\ntarget = ["aarch64-unknown-linux-gnu"]\n'),
-            ("included arrays", f'[build]\ntarget = ["{host}"]\n', '[build]\ntarget = ["aarch64-unknown-linux-gnu"]\n'),
+            ("host plus cross", None, f'[build]\ntarget = ["{host}", "{oracle_cross}"]\n'),
+            ("pure cross", None, f'[build]\ntarget = ["{oracle_cross}"]\n'),
+            ("included arrays", f'[build]\ntarget = ["{host}"]\n', f'[build]\ntarget = ["{oracle_cross}"]\n'),
         )
         for name, included_content, local_content in legal_oracle_cases:
             config_path = oracle_root / ".cargo" / "config.toml"
@@ -392,7 +425,7 @@ def config_self_test() -> None:
         (oracle_root / "included.toml").write_text(f'[build]\ntarget = "{host}"\n', encoding="utf-8")
         (oracle_root / ".cargo" / "config.toml").write_text('include = ["../included.toml"]\n', encoding="utf-8")
         env_cross = oracle_env.copy()
-        env_cross["CARGO_BUILD_TARGET"] = "aarch64-unknown-linux-gnu"
+        env_cross["CARGO_BUILD_TARGET"] = oracle_cross
         if resolve_targets(oracle_root, env_cross, host)[0]:
             raise CheckError("non-native CARGO_BUILD_TARGET should skip Markdown examples")
         cargo_oracle("non-native environment target", env_cross, native=False)
