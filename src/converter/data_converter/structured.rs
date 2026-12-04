@@ -7,11 +7,14 @@
 // =============================================================================
 //! Structured JSON and string-map conversion implementations.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use qubit_budget::MeasuredBudgetError;
 use qubit_budget::json::JsonMeasurement;
 use qubit_budget::json::JsonValueTransaction;
+#[cfg(feature = "json")]
+use qubit_json::value::SafeJsonValue;
 #[cfg(feature = "json")]
 use serde_json::Value;
 
@@ -20,9 +23,7 @@ use super::internal::CanonicalStringMapPrefix;
 #[cfg(feature = "json")]
 use super::internal::StringMapVisitor;
 use super::internal::canonical_string_map_prefix;
-#[cfg(feature = "json")]
-use super::internal::sorted_string_map_entries;
-use super::internal::sorted_string_map_entries_after;
+use super::internal::visit_canonical_string_map_after;
 #[cfg(feature = "json")]
 use super::string_source::normalize;
 use crate::converter::BuiltinDataConversionTarget;
@@ -33,6 +34,15 @@ use crate::converter::DataConversionError;
 #[cfg(any(feature = "json", feature = "url"))]
 use crate::converter::StructuredConversionLimits;
 use crate::datatype::DataType;
+
+/// Copies only the populated string-map entries, ignoring spare hash capacity.
+fn clone_string_map(value: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut result = HashMap::with_capacity(value.len());
+    for (key, entry_value) in value {
+        result.insert(key.clone(), entry_value.clone());
+    }
+    result
+}
 
 /// Accounts one string map and its payload against a conversion session.
 ///
@@ -45,9 +55,10 @@ use crate::datatype::DataType;
 /// # Errors
 ///
 /// If admission fails, the fixed-capacity canonical prefix is replayed before
-/// any remaining keys are sorted. Early rejection therefore avoids allocation
-/// proportional to the map size. Later diagnostics use canonical key order
-/// and do not depend on the map's hasher.
+/// any remaining keys are visited in bounded, geometrically growing windows.
+/// Early rejection therefore allocates only for the canonical entries reached
+/// by the failure. Later diagnostics use canonical key order and do not depend
+/// on the map's hasher.
 /// Failed admission does not commit the map.
 ///
 /// # Returns
@@ -63,7 +74,7 @@ pub(super) fn account_string_map_structure(
         depth,
         value.iter(),
         || canonical_string_map_prefix(value.iter()),
-        |last_key| sorted_string_map_entries_after(value.iter(), last_key),
+        |last_key, visit| visit_canonical_string_map_after(value.iter(), last_key, visit),
         session,
     )
 }
@@ -77,8 +88,8 @@ pub(super) fn account_string_map_structure(
 /// * `entries` - Entries checked first in the caller's iteration order.
 /// * `canonical_prefix` - Creates the smallest fixed-capacity canonical prefix
 ///   after a failure.
-/// * `canonical_suffix` - Sorts entries that follow the prefix after the entire
-///   prefix passes admission.
+/// * `canonical_suffix` - Visits ordered windows that follow the prefix after
+///   the entire prefix passes admission.
 /// * `session` - Conversion session whose budget is updated transactionally.
 ///
 /// # Errors
@@ -93,7 +104,13 @@ fn account_string_map_entries<'a>(
     depth: usize,
     entries: impl IntoIterator<Item = (&'a String, &'a String)>,
     canonical_prefix: impl FnOnce() -> CanonicalStringMapPrefix<'a>,
-    canonical_suffix: impl FnOnce(&str) -> Vec<(&'a String, &'a String)>,
+    canonical_suffix: impl FnOnce(
+        &str,
+        &mut dyn FnMut(
+            &'a String,
+            &'a String,
+        ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
+    ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
     session: &mut ConversionSession<'_>,
 ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
     let admitted = {
@@ -122,8 +139,9 @@ fn account_string_map_entries<'a>(
     admit_string_map_entries(&mut replay, prefix.iter(), depth)?;
     if prefix.is_full() && entry_count > prefix.len() {
         let last_key = prefix.last_key().expect("a full prefix contains an entry");
-        let suffix = canonical_suffix(last_key);
-        admit_string_map_entries(&mut replay, suffix, depth)?;
+        canonical_suffix(last_key, &mut |key, value| {
+            admit_string_map_entries(&mut replay, [(key, value)], depth)
+        })?;
     }
     replay.commit()
 }
@@ -214,7 +232,9 @@ pub(super) fn check_structured_text_limit(
 ) -> Result<(), DataConversionError> {
     limits.text().check(value).map_err(|error| match error {
         MeasuredBudgetError::Budget(error) => DataConversionError::limit_exceeded(from, to, error),
-        MeasuredBudgetError::Quantity { resource, source } => DataConversionError::quantity(from, to, resource, source),
+        MeasuredBudgetError::Quantity { resource, source } => {
+            DataConversionError::quantity(from, to, resource, source)
+        }
     })
 }
 
@@ -230,12 +250,19 @@ pub(super) fn check_structured_text_limit(
 #[cfg(feature = "json")]
 #[must_use]
 pub(super) fn string_map_to_json(value: &HashMap<String, String>) -> Value {
-    Value::Object(
-        sorted_string_map_entries(value)
-            .into_iter()
-            .map(|(key, value)| (key.clone(), Value::String(value.clone())))
-            .collect(),
-    )
+    let mut result = serde_json::Map::new();
+    let prefix = canonical_string_map_prefix(value.iter());
+    for (key, value) in prefix.iter() {
+        result.insert(key.clone(), Value::String(value.clone()));
+    }
+    if let Some(last_key) = prefix.last_key() {
+        visit_canonical_string_map_after(value.iter(), last_key, |key, value| {
+            result.insert(key.clone(), Value::String(value.clone()));
+            Ok::<(), ()>(())
+        })
+        .expect("JSON object materialization cannot reject an entry");
+    }
+    Value::Object(result)
 }
 
 /// Converts an owned string map to a JSON object with canonical key order.
@@ -287,10 +314,20 @@ impl BuiltinDataConversionTarget for Value {
         let policy = context.policy();
         let limits = context.limits();
         match source {
-            DataConverter::Json(value) => Ok(value.as_ref().clone()),
+            DataConverter::Json(Cow::Borrowed(value)) => {
+                Ok(SafeJsonValue::copy_from(value).into_value())
+            }
+            DataConverter::Json(Cow::Owned(value)) => {
+                Ok(SafeJsonValue::copy_from(value).into_value())
+            }
             DataConverter::String(value) => {
                 let value = normalize(value, policy, DataType::Json)?;
-                check_structured_text_limit(value, source.data_type(), DataType::Json, limits.structured())?;
+                check_structured_text_limit(
+                    value,
+                    source.data_type(),
+                    DataType::Json,
+                    limits.structured(),
+                )?;
                 let decoded = context.decode_json_value(value.as_bytes())?;
                 Ok(decoded)
             }
@@ -322,8 +359,12 @@ impl BuiltinDataConversionTarget for Value {
         context: &mut ConversionContext<'_, '_>,
     ) -> Result<Self, DataConversionError> {
         match source {
-            DataConverter::Json(value) => Ok(value.into_owned()),
-            DataConverter::StringMap(value) => Ok(string_map_into_json(value.into_owned())),
+            DataConverter::Json(Cow::Borrowed(value)) => {
+                Ok(SafeJsonValue::copy_from(value).into_value())
+            }
+            DataConverter::Json(Cow::Owned(value)) => Ok(value),
+            DataConverter::StringMap(Cow::Borrowed(value)) => Ok(string_map_to_json(value)),
+            DataConverter::StringMap(Cow::Owned(value)) => Ok(string_map_into_json(value)),
             source => Self::convert_from(&source, context),
         }
     }
@@ -357,11 +398,17 @@ impl BuiltinDataConversionTarget for HashMap<String, String> {
         #[cfg(not(feature = "json"))]
         let _ = context;
         match source {
-            DataConverter::StringMap(value) => Ok(value.as_ref().clone()),
+            DataConverter::StringMap(Cow::Borrowed(value)) => Ok(clone_string_map(value)),
+            DataConverter::StringMap(Cow::Owned(value)) => Ok(clone_string_map(value)),
             #[cfg(feature = "json")]
             DataConverter::String(value) => {
                 let value = normalize(value, policy, DataType::StringMap)?;
-                check_structured_text_limit(value, source.data_type(), DataType::StringMap, limits.structured())?;
+                check_structured_text_limit(
+                    value,
+                    source.data_type(),
+                    DataType::StringMap,
+                    limits.structured(),
+                )?;
                 let decoded = context.decode_json_seed(StringMapVisitor, value.as_bytes())?;
                 Ok(decoded)
             }
@@ -391,7 +438,8 @@ impl BuiltinDataConversionTarget for HashMap<String, String> {
         context: &mut ConversionContext<'_, '_>,
     ) -> Result<Self, DataConversionError> {
         match source {
-            DataConverter::StringMap(value) => Ok(value.into_owned()),
+            DataConverter::StringMap(Cow::Borrowed(value)) => Ok(clone_string_map(&value)),
+            DataConverter::StringMap(Cow::Owned(value)) => Ok(value),
             source => Self::convert_from(&source, context),
         }
     }
@@ -406,7 +454,6 @@ mod tests {
     use crate::converter::ConversionResource;
     use crate::converter::ConversionSession;
     use crate::converter::data_converter::internal::canonical_string_map_prefix;
-    use crate::converter::data_converter::internal::sorted_string_map_entries_after;
 
     /// Confirms caller iteration order cannot change canonical replay details.
     #[test]
@@ -415,7 +462,10 @@ mod tests {
             (String::from("a"), String::from("short")),
             (String::from("bbb"), String::from("longer")),
         ];
-        let forward = entries.iter().map(|(key, value)| (key, value)).collect::<Vec<_>>();
+        let forward = entries
+            .iter()
+            .map(|(key, value)| (key, value))
+            .collect::<Vec<_>>();
         let reverse = forward.iter().rev().copied().collect::<Vec<_>>();
         let limits = ConversionLimits::builder()
             .operation_limits(
@@ -433,7 +483,16 @@ mod tests {
                 1,
                 ordered,
                 || canonical_string_map_prefix(entries.iter().map(|(key, value)| (key, value))),
-                |last_key| sorted_string_map_entries_after(entries.iter().map(|(key, value)| (key, value)), last_key),
+                |last_key, visit| {
+                    visit_canonical_string_map_after(
+                        entries
+                            .iter()
+                            .map(|(key, value)| (key, value))
+                            .collect::<Vec<_>>(),
+                        last_key,
+                        visit,
+                    )
+                },
                 &mut session,
             )
             .expect_err("the four-byte payload limit should reject the map");
@@ -442,7 +501,10 @@ mod tests {
             assert_eq!(session.structured_payload_bytes_used(), 0);
             (
                 *error.resource(),
-                error.budget_error().expect("budget error").configured_limit(),
+                error
+                    .budget_error()
+                    .expect("budget error")
+                    .configured_limit(),
                 error.budget_error().expect("budget error").requested(),
                 error.budget_error().expect("budget error").remaining(),
             )
@@ -450,7 +512,12 @@ mod tests {
 
         let forward_error = measure(forward);
         let reverse_error = measure(reverse);
-        let expected = (ConversionResource::StructuredPayloadBytes, 4, Some(5), Some(3));
+        let expected = (
+            ConversionResource::StructuredPayloadBytes,
+            4,
+            Some(5),
+            Some(3),
+        );
         assert_eq!(forward_error, expected);
         assert_eq!(reverse_error, expected);
     }
