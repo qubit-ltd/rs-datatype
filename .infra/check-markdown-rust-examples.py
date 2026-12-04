@@ -175,6 +175,110 @@ def config_self_test() -> None:
         print("PASS Cargo config negative case: required include is readable")
 
 
+DEPENDENCY_TABLES = {"dependencies", "dev-dependencies", "build-dependencies"}
+DEPENDENCY_PATH = re.compile(r"(?P<prefix>\bpath\s*=\s*)(?P<quote>[\"'])(?P<path>.*?)(?P=quote)")
+TABLE_HEADER = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
+
+
+def _is_dependency_table(table: str) -> bool:
+    parts = table.split(".")
+    return any(part in DEPENDENCY_TABLES for part in parts) or (
+        len(parts) >= 2 and parts[0] == "workspace" and parts[1] == "dependencies"
+    )
+
+
+def mirror_dependency_paths(
+    manifest_text: str, manifest_directory: Path, packages: list[dict[str, object]]
+) -> str:
+    """Make dependency path values resolve to the candidate metadata packages."""
+    package_by_directory = {
+        Path(str(package["manifest_path"])).resolve().parent: package
+        for package in packages
+        if package.get("source") is None
+    }
+    lines = manifest_text.splitlines(keepends=True)
+    result: list[str] = []
+    in_dependency_table = False
+    for line in lines:
+        header = TABLE_HEADER.match(line)
+        if header:
+            in_dependency_table = _is_dependency_table(header.group(1))
+        if not in_dependency_table:
+            result.append(line)
+            continue
+
+        def replace_path(match: re.Match[str]) -> str:
+            candidate_directory = (manifest_directory / match.group("path")).resolve()
+            package = package_by_directory.get(candidate_directory)
+            if package is None:
+                raise CheckError(
+                    f"relative dependency path {match.group('path')!r} does not resolve "
+                    "to a local package in candidate Cargo metadata"
+                )
+            expected_manifest = candidate_directory / "Cargo.toml"
+            if Path(str(package["manifest_path"])).resolve() != expected_manifest.resolve():
+                raise CheckError(
+                    f"relative dependency path {match.group('path')!r} resolves to "
+                    f"unexpected package manifest {package['manifest_path']}"
+                )
+            return match.group("prefix") + json.dumps(str(candidate_directory))
+
+        result.append(DEPENDENCY_PATH.sub(replace_path, line))
+    return "".join(result)
+
+
+def manifest_self_test() -> None:
+    """Prove relative candidate dependencies survive an external package mirror."""
+    with tempfile.TemporaryDirectory(prefix="markdown-cargo-path-fixture-") as directory:
+        root = Path(directory)
+        candidate = root / "candidate"
+        local_dependency = root / "candidate-dependency"
+        mirror = root / "external" / "mirror"
+        for package_dir in (candidate, local_dependency, mirror):
+            (package_dir / "src").mkdir(parents=True)
+        (local_dependency / "Cargo.toml").write_text(
+            '[package]\nname = "candidate-dependency"\nversion = "0.1.0"\nedition = "2024"\n',
+            encoding="utf-8",
+        )
+        (local_dependency / "src/lib.rs").write_text("pub fn value() {}\n", encoding="utf-8")
+        candidate_manifest = candidate / "Cargo.toml"
+        candidate_manifest.write_text(
+            '[package]\nname = "synthetic-candidate"\nversion = "0.1.0"\nedition = "2024"\n\n'
+            '[dependencies]\ncandidate-dependency = { path = "../candidate-dependency" }\n',
+            encoding="utf-8",
+        )
+        (candidate / "src/lib.rs").write_text("pub fn use_dependency() { candidate_dependency::value(); }\n", encoding="utf-8")
+        metadata = subprocess.run(
+            ["cargo", "metadata", "--offline", "--format-version", "1", "--manifest-path", str(candidate_manifest)],
+            cwd=candidate, text=True, capture_output=True,
+        )
+        if metadata.returncode:
+            raise CheckError("relative-path candidate fixture metadata failed: " + metadata.stderr.strip())
+        candidate_metadata = json.loads(metadata.stdout)
+        rewritten = mirror_dependency_paths(
+            candidate_manifest.read_text(encoding="utf-8"), candidate, candidate_metadata["packages"]
+        )
+        mirror_manifest = mirror / "Cargo.toml"
+        mirror_manifest.write_text(rewritten, encoding="utf-8")
+        (mirror / "src/lib.rs").write_text("pub fn use_dependency() { candidate_dependency::value(); }\n", encoding="utf-8")
+        (mirror / "Cargo.lock").write_bytes((candidate / "Cargo.lock").read_bytes())
+        mirrored_metadata = subprocess.run(
+            ["cargo", "metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", str(mirror_manifest)],
+            cwd=candidate, text=True, capture_output=True,
+        )
+        if mirrored_metadata.returncode:
+            raise CheckError("mirrored relative-path fixture metadata failed: " + mirrored_metadata.stderr.strip())
+        actual = json.loads(mirrored_metadata.stdout)
+        dependency = next(
+            (package for package in actual["packages"] if package["name"] == "candidate-dependency"),
+            None,
+        )
+        expected_manifest = local_dependency / "Cargo.toml"
+        if dependency is None or Path(dependency["manifest_path"]).resolve() != expected_manifest.resolve():
+            raise CheckError("mirrored dependency did not resolve to its candidate metadata manifest")
+        print("PASS Cargo mirror fixture: relative dependency resolves to candidate package")
+
+
 def extract(path: Path, relative: str) -> tuple[int, str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     markers = [index for index, line in enumerate(lines) if line.strip() == MARKER]
@@ -227,9 +331,17 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--parser-self-test", action="store_true")
     parser.add_argument("--config-self-test", action="store_true")
+    parser.add_argument("--manifest-self-test", action="store_true")
     arguments = parser.parse_args()
     if arguments.parser_self_test: parser_self_test(); return 0
     if arguments.config_self_test: config_self_test(); return 0
+    if arguments.manifest_self_test:
+        try:
+            manifest_self_test()
+            return 0
+        except (OSError, KeyError, ValueError, CheckError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
     root = arguments.root.resolve()
     project_root = Path(__file__).resolve().parent.parent
     try:
@@ -260,7 +372,9 @@ def main() -> int:
             temp = Path(directory)
             src = temp / "src"; src.mkdir()
             dependency_path = manifest.parent
-            mirror_manifest = manifest.read_text(encoding="utf-8")
+            mirror_manifest = mirror_dependency_paths(
+                manifest.read_text(encoding="utf-8"), manifest.parent, candidate["packages"]
+            )
             for target_dir in ("examples", "benches", "tests"):
                 if (dependency_path / target_dir).is_dir():
                     (temp / target_dir).symlink_to(dependency_path / target_dir, target_is_directory=True)
