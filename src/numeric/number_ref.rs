@@ -13,9 +13,9 @@ use std::cmp::Ordering;
 use bigdecimal::BigDecimal;
 #[cfg(all(feature = "big-decimal", feature = "big-integer"))]
 use bigdecimal::BigDecimalRef;
-#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+#[cfg(feature = "big-integer")]
 use num_bigint::BigInt;
-#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+#[cfg(feature = "big-integer")]
 use num_rational::BigRational;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 use num_traits::Signed;
@@ -29,11 +29,9 @@ use super::internal::NumberRepr;
 #[cfg(feature = "big-integer")]
 use super::internal::compare_big_integer_float;
 use super::internal::compare_magnitude;
-#[cfg(feature = "big-decimal")]
-use super::internal::decimal_rational;
-#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+#[cfg(feature = "big-integer")]
 use super::internal::f32_rational;
-#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+#[cfg(feature = "big-integer")]
 use super::internal::f64_rational;
 use super::internal::finite_parts;
 
@@ -444,7 +442,11 @@ impl<'a> NumberRef<'a> {
     /// # Returns
     ///
     /// The numeric ordering, or `None` when either operand is NaN.
-    pub fn compare(self, right: NumberRef<'_>, policy: NumericComparisonPolicy) -> Option<Ordering> {
+    pub fn compare(
+        self,
+        right: NumberRef<'_>,
+        policy: NumericComparisonPolicy,
+    ) -> Option<Ordering> {
         if self.is_nan() || right.is_nan() {
             return None;
         }
@@ -476,7 +478,8 @@ impl<'a> NumberRef<'a> {
         }
         if policy == NumericComparisonPolicy::Approximate
             && (self.is_float() || right.is_float())
-            && let (Some(left), Some(right)) = (self.to_approximate_f64(), right.to_approximate_f64())
+            && let (Some(left), Some(right)) =
+                (self.to_approximate_f64(), right.to_approximate_f64())
             && left.is_finite()
             && right.is_finite()
         {
@@ -503,7 +506,18 @@ impl<'a> NumberRef<'a> {
                 if let Some(ordering) = self.compare_big_decimal_mixed(right) {
                     return Some(ordering);
                 }
-                return self.compare_exact_rational(right);
+                #[cfg(feature = "big-integer")]
+                if let Some(ordering) = self.compare_big_integer_fixed(right) {
+                    return Some(ordering);
+                }
+                #[cfg(feature = "big-integer")]
+                if let Some(ordering) = self.compare_big_integer_float(right) {
+                    return Some(ordering);
+                }
+                #[cfg(feature = "big-integer")]
+                return self.compare_big_integer_float_exact(right);
+                #[cfg(not(feature = "big-integer"))]
+                return None;
             }
         }
         self.compare_fixed(right)
@@ -560,45 +574,6 @@ impl<'a> NumberRef<'a> {
         self.inner
     }
 
-    /// Compares arbitrary-precision pairs through exact rational values.
-    ///
-    /// Decimal scales that cannot be materialized as a practical power of ten
-    /// fall back to `BigDecimal`'s exact scale-aware ordering.
-    ///
-    /// # Parameters
-    ///
-    /// * `right` - Right arbitrary-precision operand.
-    ///
-    /// # Returns
-    ///
-    /// Their exact mathematical ordering, or `None` for non-finite values.
-    #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
-    fn compare_exact_rational(self, right: NumberRef<'_>) -> Option<Ordering> {
-        #[cfg(feature = "big-integer")]
-        if let (NumberRepr::BigInteger(left), NumberRepr::BigInteger(right)) = (self.inner, right.inner) {
-            return Some(left.cmp(right));
-        }
-        #[cfg(feature = "big-integer")]
-        if let Some(ordering) = self.compare_big_integer_fixed(right) {
-            return Some(ordering);
-        }
-        #[cfg(feature = "big-integer")]
-        if let Some(ordering) = self.compare_big_integer_float(right) {
-            return Some(ordering);
-        }
-        #[cfg(feature = "big-decimal")]
-        if let (NumberRepr::BigDecimal(left), NumberRepr::BigDecimal(right)) = (self.inner, right.inner) {
-            return Some(left.cmp(right));
-        }
-        match (self.to_exact_rational(), right.to_exact_rational()) {
-            (Some(left), Some(right)) => Some(left.cmp(&right)),
-            #[cfg(feature = "big-decimal")]
-            _ => self.compare_exact_decimal(right),
-            #[cfg(not(feature = "big-decimal"))]
-            _ => None,
-        }
-    }
-
     /// Compares a `BigInt` directly with a fixed-width integer.
     ///
     /// # Parameters
@@ -613,8 +588,11 @@ impl<'a> NumberRef<'a> {
     #[inline]
     fn compare_big_integer_fixed(self, right: NumberRef<'_>) -> Option<Ordering> {
         match (self.inner, right.inner) {
+            (NumberRepr::BigInteger(left), NumberRepr::BigInteger(right)) => Some(left.cmp(right)),
             (NumberRepr::BigInteger(left), right) => compare_big_integer_to_fixed(left, right),
-            (left, NumberRepr::BigInteger(right)) => compare_big_integer_to_fixed(right, left).map(Ordering::reverse),
+            (left, NumberRepr::BigInteger(right)) => {
+                compare_big_integer_to_fixed(right, left).map(Ordering::reverse)
+            }
             _ => None,
         }
     }
@@ -639,8 +617,7 @@ impl<'a> NumberRef<'a> {
         }
     }
 
-    /// Compares values through exact arbitrary-precision decimal
-    /// representations.
+    /// Compares an undecided BigInteger/finite-float pair as exact rationals.
     ///
     /// # Parameters
     ///
@@ -648,12 +625,25 @@ impl<'a> NumberRef<'a> {
     ///
     /// # Returns
     ///
-    /// Their mathematical ordering, or `None` when either operand is
-    /// non-finite.
-    #[cfg(feature = "big-decimal")]
-    #[inline]
-    fn compare_exact_decimal(self, right: NumberRef<'_>) -> Option<Ordering> {
-        Some(self.to_exact_decimal()?.cmp(&right.to_exact_decimal()?))
+    /// The exact ordering for a BigInteger/float pair, or `None` for other
+    /// representations.
+    #[cfg(feature = "big-integer")]
+    fn compare_big_integer_float_exact(self, right: NumberRef<'_>) -> Option<Ordering> {
+        match (self.inner, right.inner) {
+            (NumberRepr::BigInteger(integer), NumberRepr::Float32(float)) => {
+                Some(BigRational::from_integer(integer.clone()).cmp(&f32_rational(float)))
+            }
+            (NumberRepr::BigInteger(integer), NumberRepr::Float64(float)) => {
+                Some(BigRational::from_integer(integer.clone()).cmp(&f64_rational(float)))
+            }
+            (NumberRepr::Float32(float), NumberRepr::BigInteger(integer)) => {
+                Some(f32_rational(float).cmp(&BigRational::from_integer(integer.clone())))
+            }
+            (NumberRepr::Float64(float), NumberRepr::BigInteger(integer)) => {
+                Some(f64_rational(float).cmp(&BigRational::from_integer(integer.clone())))
+            }
+            _ => None,
+        }
     }
 
     /// Compares a BigDecimal directly with another exact numeric
@@ -673,6 +663,9 @@ impl<'a> NumberRef<'a> {
     #[cfg(feature = "big-decimal")]
     fn compare_big_decimal_mixed(self, right: NumberRef<'_>) -> Option<Ordering> {
         let (decimal, other, reverse) = match (self.inner, right.inner) {
+            (NumberRepr::BigDecimal(left), NumberRepr::BigDecimal(right)) => {
+                return Some(left.cmp(right));
+            }
             #[cfg(feature = "big-integer")]
             (NumberRepr::BigDecimal(left), NumberRepr::BigInteger(right)) => {
                 return Some(left.to_ref().cmp(&BigDecimalRef::from(right)));
@@ -687,7 +680,11 @@ impl<'a> NumberRef<'a> {
         };
         let other = Self::bounded_exact_decimal(other)?;
         let ordering = decimal.to_ref().cmp(&other.to_ref());
-        Some(if reverse { ordering.reverse() } else { ordering })
+        Some(if reverse {
+            ordering.reverse()
+        } else {
+            ordering
+        })
     }
 
     /// Creates an exact decimal for fixed-width values and finite floats.
@@ -740,8 +737,17 @@ impl<'a> NumberRef<'a> {
             Ordering::Less => Some(Ordering::Greater),
             Ordering::Greater => Some(Ordering::Less),
             Ordering::Equal => {
-                let ordering = compare_magnitude(left_significand, left_exponent, right_significand, right_exponent);
-                Some(if left_negative { ordering.reverse() } else { ordering })
+                let ordering = compare_magnitude(
+                    left_significand,
+                    left_exponent,
+                    right_significand,
+                    right_exponent,
+                );
+                Some(if left_negative {
+                    ordering.reverse()
+                } else {
+                    ordering
+                })
             }
         }
     }
@@ -796,64 +802,6 @@ impl<'a> NumberRef<'a> {
             }
             #[cfg(not(any(feature = "big-integer", feature = "big-decimal")))]
             NumberRepr::Lifetime(_, impossible) => match impossible {},
-        }
-    }
-
-    /// Converts this finite numeric value into an exact rational.
-    ///
-    /// # Returns
-    ///
-    /// The exact mathematical value, or `None` for non-finite values or an
-    /// impractically large decimal scale.
-    #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
-    fn to_exact_rational(self) -> Option<BigRational> {
-        match self.inner {
-            NumberRepr::Int8(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::Int16(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::Int32(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::Int64(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::Int128(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::UInt8(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::UInt16(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::UInt32(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::UInt64(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::UInt128(value) => Some(BigRational::from_integer(BigInt::from(value))),
-            NumberRepr::Float32(value) => Some(f32_rational(value)),
-            NumberRepr::Float64(value) => Some(f64_rational(value)),
-            #[cfg(feature = "big-integer")]
-            NumberRepr::BigInteger(value) => Some(BigRational::from_integer(value.clone())),
-            #[cfg(feature = "big-decimal")]
-            NumberRepr::BigDecimal(value) => decimal_rational(value),
-        }
-    }
-
-    /// Converts this finite numeric value into an exact arbitrary-precision
-    /// decimal.
-    ///
-    /// `BigDecimal`'s primitive-float conversion decodes the IEEE significand
-    /// and exponent exactly; it does not use display formatting.
-    ///
-    /// # Returns
-    ///
-    /// The exact decimal value, or `None` for a non-finite primitive float.
-    #[cfg(feature = "big-decimal")]
-    fn to_exact_decimal(self) -> Option<BigDecimal> {
-        match self.inner {
-            NumberRepr::Int8(value) => Some(BigDecimal::from(value)),
-            NumberRepr::Int16(value) => Some(BigDecimal::from(value)),
-            NumberRepr::Int32(value) => Some(BigDecimal::from(value)),
-            NumberRepr::Int64(value) => Some(BigDecimal::from(value)),
-            NumberRepr::Int128(value) => Some(BigDecimal::from(value)),
-            NumberRepr::UInt8(value) => Some(BigDecimal::from(value)),
-            NumberRepr::UInt16(value) => Some(BigDecimal::from(value)),
-            NumberRepr::UInt32(value) => Some(BigDecimal::from(value)),
-            NumberRepr::UInt64(value) => Some(BigDecimal::from(value)),
-            NumberRepr::UInt128(value) => Some(BigDecimal::from(value)),
-            NumberRepr::Float32(value) => BigDecimal::try_from(value).ok(),
-            NumberRepr::Float64(value) => BigDecimal::try_from(value).ok(),
-            #[cfg(feature = "big-integer")]
-            NumberRepr::BigInteger(value) => Some(BigDecimal::from(value.clone())),
-            NumberRepr::BigDecimal(value) => Some(value.clone()),
         }
     }
 }
