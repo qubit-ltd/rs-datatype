@@ -7,6 +7,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -98,9 +100,32 @@ def main() -> int:
     target = Path(os.environ.get("CARGO_TARGET_DIR", project_root / "target")).resolve()
     env = os.environ.copy()
     env["CARGO_TARGET_DIR"] = str(target)
+    rustc = shlex.split(env.get("RUSTC", "rustc"))
+    rustc_info = subprocess.run(
+        [*rustc, "-vV"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    if rustc_info.returncode:
+        sys.stderr.write(rustc_info.stderr)
+        return rustc_info.returncode
+    host = next(
+        (line.removeprefix("host: ") for line in rustc_info.stdout.splitlines() if line.startswith("host: ")),
+        None,
+    )
+    if host is None:
+        print("error: selected rustc did not report a host triple", file=sys.stderr)
+        return 1
+    requested_target = env.get("CARGO_BUILD_TARGET")
+    if requested_target and requested_target != host:
+        print(
+            f"SKIP native Markdown execution: configured target {requested_target} "
+            f"differs from rustc host {host}",
+            file=sys.stderr,
+        )
+        return 0
     metadata = subprocess.run(
         [
             "cargo", "metadata", "--locked", "--format-version", "1",
+            "--no-default-features", "--features", "converter,json",
             "--manifest-path", str(project_root / "Cargo.toml"),
         ],
         cwd=project_root,
@@ -112,13 +137,48 @@ def main() -> int:
     if metadata.returncode:
         sys.stderr.write(metadata.stderr)
         return metadata.returncode
-    root_package_id = json.loads(metadata.stdout)["resolve"]["root"]
+    metadata_json = json.loads(metadata.stdout)
+    root_package_id = metadata_json["resolve"]["root"]
+    package = next(
+        (package for package in metadata_json["packages"] if package["id"] == root_package_id),
+        None,
+    )
+    if package is None or package["name"] != "qubit-datatype":
+        print("error: Cargo metadata root is not qubit-datatype", file=sys.stderr)
+        return 1
+    library_targets = [
+        target_info for target_info in package["targets"]
+        if target_info["name"] == "qubit_datatype" and "lib" in target_info["kind"]
+    ]
+    if len(library_targets) != 1:
+        print("error: Cargo metadata did not identify one qubit_datatype library target", file=sys.stderr)
+        return 1
+    root_node = next(
+        (node for node in metadata_json["resolve"]["nodes"] if node["id"] == root_package_id),
+        None,
+    )
+    enabled_features = set(root_node["features"]) if root_node else set()
+    requested_features = {"converter", "json"}
+    expected_features = {"converter", "duration", "json"}
+    if enabled_features != expected_features:
+        print(
+            "error: Cargo metadata feature set mismatch: "
+            f"expected {sorted(expected_features)}, got {sorted(enabled_features)}",
+            file=sys.stderr,
+        )
+        return 1
+    target_directory = Path(metadata_json["target_directory"]).resolve()
+    print(
+        f"markdown artifact context: package={package['name']} triple={host} "
+        f"features={','.join(sorted(requested_features))} "
+        f"(resolved={','.join(sorted(enabled_features))})"
+    )
     with tempfile.TemporaryDirectory(prefix="markdown-rust-examples-") as temporary:
         temp = Path(temporary)
         build_log = temp / "cargo-build.jsonl"
         command = [
             "cargo", "build", "--locked", "--lib", "--no-default-features",
-            "--features", "converter,json", "--message-format=json",
+            "--features", "converter,json", "--target", host, "--message-format=json",
         ]
         built = subprocess.run(command, cwd=project_root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         build_log.write_text(built.stdout, encoding="utf-8")
@@ -127,8 +187,7 @@ def main() -> int:
             sys.stderr.write(built.stdout)
             return built.returncode
 
-        artifact: Path | None = None
-        package_id: str | None = None
+        artifacts: list[Path] = []
         for line in build_log.read_text(encoding="utf-8").splitlines():
             try:
                 record = json.loads(line)
@@ -142,14 +201,41 @@ def main() -> int:
                 continue
             if "lib" not in record.get("target", {}).get("kind", []):
                 continue
+            record_features = set(record.get("features", []))
+            if record_features != expected_features:
+                continue
             for filename in record.get("filenames", []):
                 candidate = Path(filename)
-                if candidate.suffix == ".rlib" and candidate.is_file():
-                    artifact, package_id = candidate.resolve(), record.get("package_id")
-                    break
-        if artifact is None:
-            print("error: cargo JSON output did not contain a qubit_datatype library rlib", file=sys.stderr)
+                if (
+                    candidate.suffix == ".rmeta"
+                    and re.fullmatch(r"libqubit_datatype-[0-9a-f]{16}\.rmeta", candidate.name)
+                ):
+                    sidecar = candidate.with_suffix(".rlib")
+                    if sidecar.is_file():
+                        artifacts.append(sidecar.resolve())
+        artifacts = sorted(set(artifacts))
+        if len(artifacts) != 1:
+            print(
+                "error: Cargo JSON output did not identify exactly one hashed "
+                f"qubit_datatype rlib with features {sorted(expected_features)}",
+                file=sys.stderr,
+            )
             return 1
+        artifact = artifacts[0]
+        expected_target_dir = target_directory / host / "debug" / "deps"
+        host_deps = target_directory / "debug" / "deps"
+        artifact_deps = artifact.parent
+        if artifact_deps != expected_target_dir:
+            print(
+                "error: selected rlib is outside the metadata target/host deps directory: "
+                f"{artifact}",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"selected markdown rlib: package={package['name']} triple={host} "
+            f"features={','.join(sorted(requested_features))} artifact={artifact}"
+        )
 
         for index, (relative, start, source) in enumerate(examples):
             wrapped = source if "fn main" in source else f"fn main() {{\n{source}\n}}\n"
@@ -157,13 +243,19 @@ def main() -> int:
             binary = temp / f"example-{index}"
             source_file.write_text(wrapped, encoding="utf-8")
             compile_command = [
-                "rustc", "--edition=2024", str(source_file), "--extern",
-                f"qubit_datatype={artifact}", "-L", f"dependency={target / 'debug' / 'deps'}",
+                *rustc, "--edition=2024", "--target", host, str(source_file), "--extern",
+                f"qubit_datatype={artifact}", "-L", f"dependency={artifact_deps}",
+                "-L", f"dependency={host_deps}",
                 "-o", str(binary),
             ]
             compiled = subprocess.run(compile_command, cwd=project_root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if compiled.returncode:
-                print(f"FAIL {relative}:{start}: rustc failed (candidate package {package_id})", file=sys.stderr)
+                print(
+                    f"FAIL {relative}:{start}: rustc failed "
+                    f"(candidate package {package['name']}, triple {host}, "
+                    f"features {','.join(sorted(requested_features))}, rlib {artifact})",
+                    file=sys.stderr,
+                )
                 sys.stderr.write(compiled.stderr)
                 return compiled.returncode
             run = subprocess.run([str(binary)], cwd=project_root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
