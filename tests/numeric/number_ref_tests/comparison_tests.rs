@@ -21,6 +21,8 @@ use proptest::prop_assert_eq;
 use proptest::prop_assert_ne;
 use proptest::proptest;
 use proptest::test_runner::Config as ProptestConfig;
+#[cfg(feature = "converter")]
+use qubit_datatype::DataConverter;
 use qubit_datatype::NumberRef;
 use qubit_datatype::NumericComparisonPolicy;
 
@@ -383,6 +385,61 @@ fn test_number_ref_approximate_decimal_projection_exponent_boundary() {
                 "policy={policy:?}"
             );
         }
+    }
+}
+
+/// Covers both sides of the conservative positive-scale overflow threshold.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_decimal_positive_scale_overflow_bound() {
+    // b=1029 and s=1 clears the integer threshold; b=1028 remains below it.
+    let cases = [
+        (BigDecimal::new(BigInt::from(1_u8) << 1_027_usize, 1), Ordering::Less),
+        (BigDecimal::new(BigInt::from(1_u8) << 1_028_usize, 1), Ordering::Greater),
+    ];
+    for (decimal, expected) in cases {
+        let decimal = NumberRef::from(&decimal);
+        let maximum = NumberRef::from(f64::MAX);
+        for policy in [NumericComparisonPolicy::Exact, NumericComparisonPolicy::Approximate] {
+            assert_eq!(decimal.compare(maximum, policy), Some(expected), "{policy:?}");
+            assert_eq!(maximum.compare(decimal, policy), Some(expected.reverse()), "{policy:?}");
+        }
+    }
+}
+
+/// Checks decimal underflow, non-finite operands, and lossy successful projection.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_decimal_projection_edge_cases() {
+    let underflow = BigDecimal::new(BigInt::from(1_u8), 324);
+    let tiny = NumberRef::from(&underflow);
+    let zero = NumberRef::from(0.0_f64);
+    assert_eq!(tiny.compare(zero, NumericComparisonPolicy::Exact), Some(Ordering::Greater));
+    assert_eq!(tiny.compare(zero, NumericComparisonPolicy::Approximate), Some(Ordering::Equal));
+    assert_eq!(zero.compare(tiny, NumericComparisonPolicy::Approximate), Some(Ordering::Equal));
+    assert_eq!(tiny.compare(NumberRef::from(f64::INFINITY), NumericComparisonPolicy::Approximate), Some(Ordering::Less));
+    assert_eq!(tiny.compare(NumberRef::from(f64::NEG_INFINITY), NumericComparisonPolicy::Approximate), Some(Ordering::Greater));
+    assert_eq!(tiny.compare(NumberRef::from(f64::NAN), NumericComparisonPolicy::Approximate), None);
+
+    let coefficient = (BigInt::from(1_u8) << 53_usize) + BigInt::from(1_u8);
+    let distinguishable = BigDecimal::new(coefficient, 0);
+    let rounded = NumberRef::from((1_u64 << 53) as f64);
+    assert_eq!(NumberRef::from(&distinguishable).compare(rounded, NumericComparisonPolicy::Exact), Some(Ordering::Greater));
+    assert_eq!(NumberRef::from(&distinguishable).compare(rounded, NumericComparisonPolicy::Approximate), Some(Ordering::Equal));
+}
+
+/// Confirms default conversion accepts the scientific forms used by the overflow samples.
+#[cfg(all(feature = "converter", feature = "big-decimal"))]
+#[test]
+fn test_number_ref_overflow_decimal_scientific_text_is_convertible() {
+    for (bits, scale) in [(13_000_usize, 3_100_i64), (50_000, 13_000)] {
+        let coefficient = BigInt::from(1_u8) << bits;
+        let decimal = BigDecimal::new(coefficient.clone(), scale);
+        let scientific = format!("{coefficient}e-{scale}");
+        let converted = DataConverter::from(scientific.as_str())
+            .to::<BigDecimal>()
+            .expect("default converter should parse the scientific decimal");
+        assert_eq!(converted, decimal, "bits={bits}, scale={scale}");
     }
 }
 

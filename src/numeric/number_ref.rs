@@ -769,12 +769,15 @@ impl<'a> NumberRef<'a> {
                 if !coefficient.is_zero() && scale != 0 {
                     let coefficient_bits = i128::from(coefficient.bits());
                     let scale = i128::from(scale);
-                    let exponent_lower_bound = if scale > 0 {
-                        coefficient_bits - 1 - 4 * scale
-                    } else {
-                        coefficient_bits - 1 - 3 * scale
-                    };
-                    if exponent_lower_bound >= 1024 {
+                    // A b-bit coefficient has magnitude at least 2^(b - 1).
+                    // Since 10^100000 < 2^332193, positive decimal scales
+                    // reduce this lower bound by at most 332193/100000 bits
+                    // per scale step. Keep the arithmetic integral and wide.
+                    if scale > 0 {
+                        if 100_000 * (coefficient_bits - 1) - 332_193 * scale >= 100_000 * 1024 {
+                            return None;
+                        }
+                    } else if scale < 0 && coefficient_bits - 1 - 3 * scale >= 1024 {
                         return None;
                     }
                 }
