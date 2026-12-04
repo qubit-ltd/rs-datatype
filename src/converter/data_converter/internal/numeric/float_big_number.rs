@@ -20,6 +20,8 @@ use crate::converter::DataConversionError;
 use crate::converter::FloatRoundingPolicy;
 use crate::converter::InvalidValueReason;
 use crate::datatype::DataType;
+#[cfg(feature = "big-decimal")]
+use crate::numeric::decimal_float_text as shared_decimal_float_text;
 #[cfg(feature = "big-integer")]
 use crate::numeric::bigint_to_f64_nearest_even;
 
@@ -209,5 +211,5 @@ pub(super) fn decimal_to_f32(
 #[cfg(feature = "big-decimal")]
 fn decimal_float_text(value: &BigDecimal) -> String {
     let (coefficient, scale) = value.as_bigint_and_scale();
-    format!("{coefficient}e{}", -i128::from(scale))
+    shared_decimal_float_text(&coefficient, scale)
 }

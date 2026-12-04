@@ -19,7 +19,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 use num_traits::Signed;
-#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+#[cfg(feature = "big-integer")]
 use num_traits::ToPrimitive;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 use num_traits::Zero;
@@ -31,6 +31,8 @@ use super::internal::bigint_to_f64_nearest_even;
 #[cfg(feature = "big-integer")]
 use super::internal::compare_big_integer_float;
 use super::internal::compare_magnitude;
+#[cfg(feature = "big-decimal")]
+use super::internal::decimal_to_f64_projection;
 #[cfg(feature = "big-integer")]
 use super::internal::f32_rational;
 #[cfg(feature = "big-integer")]
@@ -737,15 +739,15 @@ impl<'a> NumberRef<'a> {
     /// Projects this value to `f64` for approximate comparison.
     ///
     /// Fixed-width integers and primitive floats convert by widening or
-    /// casting. Arbitrary-precision values use `ToPrimitive::to_f64`, which
-    /// may lose precision or return `None` when the magnitude cannot be
-    /// represented or a decimal scale cannot be safely projected.
+    /// casting. Arbitrary-precision integers use bounded nearest-even
+    /// projection. Positive-scale decimals use the correctly rounded decimal
+    /// parser after wide overflow and underflow preflight; negative-scale
+    /// decimals retain the bounded integer projection.
     ///
     /// # Returns
     ///
     /// The approximate `f64` projection, or `None` when an arbitrary-precision
-    /// value cannot be represented as `f64` or a decimal scale cannot be
-    /// safely projected.
+    /// value overflows `f64` or its scale cannot be safely projected.
     fn to_approximate_f64(self) -> Option<f64> {
         match self.inner {
             NumberRepr::Int8(value) => Some(f64::from(value)),
@@ -765,23 +767,16 @@ impl<'a> NumberRef<'a> {
             #[cfg(feature = "big-decimal")]
             NumberRepr::BigDecimal(value) => {
                 let (coefficient, scale) = value.as_bigint_and_scale();
-                // The coefficient bit count bounds the scale reduction conservatively.
+                if coefficient.is_zero() {
+                    return Some(0.0);
+                }
+                // Preserve the existing guard against unsafe scale arithmetic.
                 let max_scale_reduction = i64::try_from(coefficient.bits()).ok()?;
                 scale.checked_sub(max_scale_reduction)?;
-                if !coefficient.is_zero() && scale != 0 {
-                    let coefficient_bits = i128::from(coefficient.bits());
-                    let scale = i128::from(scale);
-                    // A b-bit coefficient has magnitude at least 2^(b - 1).
-                    // Since 10^100000 < 2^332193, positive decimal scales
-                    // reduce this lower bound by at most 332193/100000 bits
-                    // per scale step. Keep the arithmetic integral and wide.
-                    if scale > 0 {
-                        if 100_000 * (coefficient_bits - 1) - 332_193 * scale >= 100_000 * 1024 {
-                            return None;
-                        }
-                    } else if scale < 0 && coefficient_bits - 1 - 3 * scale >= 1024 {
-                        return None;
-                    }
+                if scale < 0
+                    && i128::from(coefficient.bits()) - 1 - 3 * i128::from(scale) >= 1024
+                {
+                    return None;
                 }
                 if scale < 0 && !coefficient.is_zero() {
                     let exponent = u32::try_from(scale.unsigned_abs()).ok()?;
@@ -790,7 +785,7 @@ impl<'a> NumberRef<'a> {
                 } else if scale == 0 {
                     bigint_to_f64_nearest_even(&coefficient)
                 } else {
-                    value.to_f64()
+                    decimal_to_f64_projection(&coefficient, scale)
                 }
             }
             #[cfg(not(any(feature = "big-integer", feature = "big-decimal")))]
