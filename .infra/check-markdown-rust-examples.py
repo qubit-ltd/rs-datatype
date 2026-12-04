@@ -43,7 +43,6 @@ def _config_target_entries(
         document = tomllib.loads(resolved.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
         raise CheckError(f"cannot parse Cargo config {resolved}: {error}") from error
-
     active.add(resolved)
     targets: list[tuple[list[str], str, bool]] = []
     includes = document.get("include", [])
@@ -61,15 +60,11 @@ def _config_target_entries(
         else:
             raise CheckError(f"Cargo config {resolved} has an unsupported include entry")
         if not include_path.endswith(".toml"):
-            raise CheckError(
-                f"Cargo config {resolved} includes non-.toml path {include_path!r}; "
-                "Cargo include paths must end in .toml"
-            )
+            raise CheckError(f"Cargo config {resolved} includes non-.toml path {include_path!r}; Cargo include paths must end in .toml")
         included_path = (resolved.parent / include_path).resolve()
         if not included_path.exists() and optional:
             continue
         targets.extend(_config_target_entries(included_path, active))
-
     build = document.get("build", {})
     if not isinstance(build, dict):
         raise CheckError(f"Cargo config {resolved} has an invalid [build] table")
@@ -77,7 +72,7 @@ def _config_target_entries(
         value = build["target"]
         is_array = isinstance(value, list)
         values = [value] if isinstance(value, str) else value
-        if not isinstance(values, list) or not values or not all(isinstance(item, str) for item in values):
+        if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
             raise CheckError(f"Cargo config {resolved} has an unsupported build.target value")
         targets.append((values, str(resolved), is_array))
     active.remove(resolved)
@@ -91,40 +86,93 @@ def configured_target(project_root: Path, env: dict[str, str]) -> tuple[list[str
         if not value.strip():
             raise CheckError("CARGO_BUILD_TARGET is empty; cannot safely resolve Cargo target")
         return [value], "CARGO_BUILD_TARGET"
-
     cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo")).expanduser()
     if not cargo_home.is_absolute():
         cargo_home = project_root / cargo_home
     config_paths: list[Path] = []
     for directory in reversed((project_root, *project_root.parents)):
-        cargo_config_dir = directory / ".cargo"
-        legacy = cargo_config_dir / "config"
-        modern = cargo_config_dir / "config.toml"
-        if legacy.is_file():
-            config_paths.append(legacy)
-        elif modern.is_file():
-            config_paths.append(modern)
-    home_legacy = cargo_home / "config"
-    home_modern = cargo_home / "config.toml"
-    if home_legacy.is_file():
-        config_paths.insert(0, home_legacy)
-    elif home_modern.is_file():
-        config_paths.insert(0, home_modern)
-
-    merged_targets: list[str] = []
+        config_dir = directory / ".cargo"
+        for name in ("config", "config.toml"):
+            candidate = config_dir / name
+            if candidate.is_file():
+                config_paths.append(candidate)
+                break
+    for name in ("config", "config.toml"):
+        candidate = cargo_home / name
+        if candidate.is_file():
+            config_paths.insert(0, candidate)
+            break
+    merged: list[str] = []
     merged_is_array = False
     source = "Cargo default host target"
     for config_path in config_paths:
         for values, config_source, is_array in _config_target_entries(config_path, set()):
-            # Cargo merges array-valued settings in precedence order; scalar values
-            # are replaced by the deeper config layer.
             if is_array and merged_is_array:
-                merged_targets.extend(values)
+                merged.extend(values)
             else:
-                merged_targets = values.copy()
+                merged = values.copy()
                 merged_is_array = is_array
             source = config_source
-    return merged_targets or ["host-tuple"], source
+    # Cargo's empty target list means no explicit cross target: use host.
+    return merged or ["host-tuple"], source
+
+
+def resolve_targets(project_root: Path, env: dict[str, str], host: str) -> tuple[bool, str]:
+    targets, source = configured_target(project_root, env)
+    if "host-tuple" in targets or host in targets:
+        return True, source
+    return False, source
+
+
+def config_self_test() -> None:
+    with tempfile.TemporaryDirectory(prefix="markdown-cargo-config-") as directory:
+        root = Path(directory)
+        home = root / "home"; home.mkdir()
+        project = root / "project"; (project / ".cargo").mkdir(parents=True)
+        def write(path: Path, content: str) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True); path.write_text(content, encoding="utf-8")
+        cases = [
+            ("default", "", "host-tuple", True),
+            ("explicit host", '[build]\ntarget = "x86_64-unknown-linux-gnu"\n', "x86_64-unknown-linux-gnu", True),
+            ("host tuple", '[build]\ntarget = "host-tuple"\n', "host-tuple", True),
+            ("empty array", '[build]\ntarget = []\n', "host-tuple", True),
+            ("host plus cross", '[build]\ntarget = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]\n', "x86_64-unknown-linux-gnu", True),
+            ("cross only", '[build]\ntarget = ["aarch64-unknown-linux-gnu"]\n', "x86_64-unknown-linux-gnu", False),
+        ]
+        for name, content, host, expected in cases:
+            config = project / ".cargo" / "config.toml"
+            write(config, content)
+            if name == "default": config.unlink()
+            env = {"CARGO_HOME": str(home)}
+            should_run, _ = resolve_targets(project, env, host)
+            if should_run != expected: raise CheckError(f"config case {name} expected run={expected}, got {should_run}")
+            print(f"PASS Cargo config case: {name}")
+        config = project / ".cargo" / "config.toml"
+        write(home / "config.toml", '[build]\ntarget = "aarch64-unknown-linux-gnu"\n')
+        write(config, '[build]\ntarget = "x86_64-unknown-linux-gnu"\n')
+        if not resolve_targets(project, {"CARGO_HOME": str(home)}, "x86_64-unknown-linux-gnu")[0]: raise CheckError("config priority case failed")
+        print("PASS Cargo config case: priority")
+        write(config, 'include = [{ path = "optional.toml", optional = true }]\n[build]\ntarget = "x86_64-unknown-linux-gnu"\n')
+        resolve_targets(project, {"CARGO_HOME": str(home)}, "x86_64-unknown-linux-gnu")
+        print("PASS Cargo config case: optional include")
+        write(config, 'include = [{ path = "bad.txt", optional = true }]\n')
+        try: resolve_targets(project, {"CARGO_HOME": str(home)}, "x86_64-unknown-linux-gnu")
+        except CheckError as error:
+            if ".toml" not in str(error): raise
+        else: raise CheckError("invalid include extension unexpectedly passed")
+        print("PASS Cargo config case: include extension validation")
+        write(config, '[build]\ntarget = { nested = true }\n')
+        try: resolve_targets(project, {"CARGO_HOME": str(home)}, "x86_64-unknown-linux-gnu")
+        except CheckError as error:
+            if "unsupported build.target" not in str(error): raise
+        else: raise CheckError("invalid nested target unexpectedly passed")
+        print("PASS Cargo config negative case: invalid nested target")
+        write(config, 'include = [{ path = "missing.toml", optional = false }]\n')
+        try: resolve_targets(project, {"CARGO_HOME": str(home)}, "x86_64-unknown-linux-gnu")
+        except CheckError as error:
+            if "cannot parse Cargo config" not in str(error): raise
+        else: raise CheckError("missing required include unexpectedly passed")
+        print("PASS Cargo config negative case: required include is readable")
 
 
 def extract(path: Path, relative: str) -> tuple[int, str]:
@@ -168,212 +216,111 @@ def parser_self_test() -> None:
         path = Path(directory) / "sample.md"
         for name, (content, expected) in cases.items():
             path.write_text(content, encoding="utf-8")
-            try:
-                extract(path, "sample.md")
+            try: extract(path, "sample.md")
             except CheckError as error:
-                if expected not in str(error) or "sample.md:" not in str(error):
-                    raise CheckError(f"parser case {name} reported an unexpected error: {error}") from error
-            else:
-                raise CheckError(f"parser case {name} unexpectedly passed")
+                if expected not in str(error) or "sample.md:" not in str(error): raise CheckError(f"parser case {name} reported an unexpected error: {error}") from error
+            else: raise CheckError(f"parser case {name} unexpectedly passed")
             print(f"PASS parser negative case: {name}")
-
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--parser-self-test", action="store_true")
+    parser.add_argument("--config-self-test", action="store_true")
     arguments = parser.parse_args()
-    if arguments.parser_self_test:
-        parser_self_test()
-        return 0
-
+    if arguments.parser_self_test: parser_self_test(); return 0
+    if arguments.config_self_test: config_self_test(); return 0
     root = arguments.root.resolve()
     project_root = Path(__file__).resolve().parent.parent
-    examples: list[tuple[str, int, str]] = []
     try:
-        for relative in DOCUMENTS:
-            start, source = extract(root / relative, relative)
-            examples.append((relative, start, source))
-    except (OSError, CheckError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-
-    target = Path(os.environ.get("CARGO_TARGET_DIR", project_root / "target")).resolve()
-    env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(target)
-    rustc = shlex.split(env.get("RUSTC", "rustc"))
-    rustc_info = subprocess.run(
-        [*rustc, "-vV"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    if rustc_info.returncode:
-        sys.stderr.write(rustc_info.stderr)
-        return rustc_info.returncode
-    host = next(
-        (line.removeprefix("host: ") for line in rustc_info.stdout.splitlines() if line.startswith("host: ")),
-        None,
-    )
-    if host is None:
-        print("error: selected rustc did not report a host triple", file=sys.stderr)
-        return 1
-    try:
-        requested_targets, target_source = configured_target(project_root, env)
-    except CheckError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    non_native_targets = [
-        target_name for target_name in requested_targets
-        if target_name not in (host, "host-tuple")
-    ]
-    if non_native_targets:
-        print(
-            f"SKIP native Markdown execution: Cargo build.target from {target_source} "
-            f"requests {', '.join(requested_targets)}, rustc host is {host}",
-            file=sys.stderr,
-        )
-        return 0
-    metadata = subprocess.run(
-        [
-            "cargo", "metadata", "--locked", "--format-version", "1",
-            "--no-default-features", "--features", "converter,json",
-            "--manifest-path", str(project_root / "Cargo.toml"),
-        ],
-        cwd=project_root,
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if metadata.returncode:
-        sys.stderr.write(metadata.stderr)
-        return metadata.returncode
-    metadata_json = json.loads(metadata.stdout)
-    root_package_id = metadata_json["resolve"]["root"]
-    package = next(
-        (package for package in metadata_json["packages"] if package["id"] == root_package_id),
-        None,
-    )
-    if package is None or package["name"] != "qubit-datatype":
-        print("error: Cargo metadata root is not qubit-datatype", file=sys.stderr)
-        return 1
-    library_targets = [
-        target_info for target_info in package["targets"]
-        if target_info["name"] == "qubit_datatype" and "lib" in target_info["kind"]
-    ]
-    if len(library_targets) != 1:
-        print("error: Cargo metadata did not identify one qubit_datatype library target", file=sys.stderr)
-        return 1
-    root_node = next(
-        (node for node in metadata_json["resolve"]["nodes"] if node["id"] == root_package_id),
-        None,
-    )
-    enabled_features = set(root_node["features"]) if root_node else set()
-    requested_features = {"converter", "json"}
-    expected_features = {"converter", "duration", "json"}
-    if enabled_features != expected_features:
-        print(
-            "error: Cargo metadata feature set mismatch: "
-            f"expected {sorted(expected_features)}, got {sorted(enabled_features)}",
-            file=sys.stderr,
-        )
-        return 1
-    target_directory = Path(metadata_json["target_directory"]).resolve()
-    print(
-        f"markdown artifact context: package={package['name']} triple={host} "
-        f"features={','.join(sorted(requested_features))} "
-        f"(resolved={','.join(sorted(enabled_features))})"
-    )
-    with tempfile.TemporaryDirectory(prefix="markdown-rust-examples-") as temporary:
-        temp = Path(temporary)
-        build_log = temp / "cargo-build.jsonl"
-        command = [
-            "cargo", "build", "--locked", "--lib", "--no-default-features",
-            "--features", "converter,json", "--target", host, "--message-format=json",
-        ]
-        built = subprocess.run(command, cwd=project_root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        build_log.write_text(built.stdout, encoding="utf-8")
-        if built.returncode:
-            sys.stderr.write(built.stderr)
-            sys.stderr.write(built.stdout)
-            return built.returncode
-
-        artifacts: list[Path] = []
-        for line in build_log.read_text(encoding="utf-8").splitlines():
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if record.get("reason") != "compiler-artifact":
-                continue
-            if record.get("package_id") != root_package_id:
-                continue
-            if record.get("target", {}).get("name") != "qubit_datatype":
-                continue
-            if "lib" not in record.get("target", {}).get("kind", []):
-                continue
-            record_features = set(record.get("features", []))
-            if record_features != expected_features:
-                continue
-            for filename in record.get("filenames", []):
-                candidate = Path(filename)
-                if (
-                    candidate.suffix == ".rmeta"
-                    and re.fullmatch(r"libqubit_datatype-[0-9a-f]{16}\.rmeta", candidate.name)
-                ):
-                    sidecar = candidate.with_suffix(".rlib")
-                    if sidecar.is_file():
-                        artifacts.append(sidecar.resolve())
-        artifacts = sorted(set(artifacts))
-        if len(artifacts) != 1:
-            print(
-                "error: Cargo JSON output did not identify exactly one hashed "
-                f"qubit_datatype rlib with features {sorted(expected_features)}",
-                file=sys.stderr,
+        examples = [(relative, *extract(root / relative, relative)) for relative in DOCUMENTS]
+        env = os.environ.copy()
+        env.setdefault("CARGO_TARGET_DIR", str(project_root / "target"))
+        rustc = shlex.split(env.get("RUSTC", "rustc"))
+        rustc_info = subprocess.run([*rustc, "-vV"], cwd=project_root, env=env, text=True, capture_output=True)
+        if rustc_info.returncode: raise CheckError(rustc_info.stderr.strip() or "rustc -vV failed")
+        host = next((line.removeprefix("host: ") for line in rustc_info.stdout.splitlines() if line.startswith("host: ")), None)
+        if host is None: raise CheckError("selected rustc did not report a host triple")
+        native, target_source = resolve_targets(project_root, env, host)
+        if not native:
+            print(f"SKIP native Markdown execution: Cargo build.target from {target_source} excludes rustc host {host}", file=sys.stderr)
+            return 0
+        manifest = project_root / "Cargo.toml"
+        lock = project_root / "Cargo.lock"
+        metadata = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--no-default-features", "--features", "converter,json", "--manifest-path", str(manifest)], cwd=project_root, env=env, text=True, capture_output=True)
+        if metadata.returncode: raise CheckError(metadata.stderr.strip() or "cargo metadata failed")
+        candidate = json.loads(metadata.stdout)
+        root_id = candidate.get("resolve", {}).get("root")
+        package = next((pkg for pkg in candidate["packages"] if pkg["id"] == root_id), None)
+        if package is None or package["name"] != "qubit-datatype" or Path(package["manifest_path"]).resolve() != manifest.resolve(): raise CheckError("candidate metadata root is not the project qubit-datatype package")
+        expected_features = {"converter", "duration", "json"}
+        root_node = next((node for node in candidate["resolve"]["nodes"] if node["id"] == root_id), None)
+        if root_node is None or set(root_node["features"]) != expected_features: raise CheckError(f"candidate metadata feature mismatch: {sorted(root_node['features']) if root_node else 'missing'}")
+        with tempfile.TemporaryDirectory(prefix="markdown-cargo-package-") as directory:
+            temp = Path(directory)
+            src = temp / "src"; src.mkdir()
+            dependency_path = manifest.parent
+            mirror_manifest = manifest.read_text(encoding="utf-8")
+            for target_dir in ("examples", "benches", "tests"):
+                if (dependency_path / target_dir).is_dir():
+                    (temp / target_dir).symlink_to(dependency_path / target_dir, target_is_directory=True)
+            mirror_manifest = mirror_manifest.replace("[lib]\n", "[lib]\npath = " + json.dumps(str(dependency_path / "src/lib.rs")) + "\n", 1)
+            mirror_manifest += "\n" + ''.join(
+                f'[[bin]]\nname = "example-{i}"\npath = ' + json.dumps(str(src / f"example-{i}.rs")) + '\n\n'
+                for i in range(len(examples))
             )
-            return 1
-        artifact = artifacts[0]
-        expected_target_dir = target_directory / host / "debug" / "deps"
-        host_deps = target_directory / "debug" / "deps"
-        artifact_deps = artifact.parent
-        if artifact_deps != expected_target_dir:
-            print(
-                "error: selected rlib is outside the metadata target/host deps directory: "
-                f"{artifact}",
-                file=sys.stderr,
+            (temp / "Cargo.toml").write_text(mirror_manifest, encoding="utf-8")
+            if not lock.is_file(): raise CheckError(f"candidate Cargo.lock is not readable: {lock}")
+            (temp / "Cargo.lock").write_bytes(lock.read_bytes())
+            for index, (relative, line, source) in enumerate(examples):
+                wrapped = source if re.search(r"\bfn\s+main\s*\(", source) else f"fn main() {{\n{source}\n}}\n"
+                (src / f"example-{index}.rs").write_text(wrapped, encoding="utf-8")
+            package_metadata = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(temp / "Cargo.toml"), "--no-default-features", "--features", "converter,json"], cwd=project_root, env=env, text=True, capture_output=True)
+            if package_metadata.returncode: raise CheckError("temporary Cargo package changed the candidate lock/dependency graph: " + package_metadata.stderr.strip())
+            external = json.loads(package_metadata.stdout)
+            external_root = external.get("resolve", {}).get("root")
+            temp_pkg = next((pkg for pkg in external["packages"] if pkg["id"] == external_root), None)
+            datatype = [pkg for pkg in external["packages"] if pkg["name"] == "qubit-datatype"]
+            if temp_pkg is None or temp_pkg["name"] != "qubit-datatype" or Path(temp_pkg["manifest_path"]).resolve() != (temp / "Cargo.toml").resolve(): raise CheckError("temporary Cargo package identity or manifest path is invalid")
+            mirror_root_node = next(
+                (node for node in external["resolve"]["nodes"] if node["id"] == external_root),
+                None,
             )
-            return 1
-        print(
-            f"selected markdown rlib: package={package['name']} triple={host} "
-            f"features={','.join(sorted(requested_features))} artifact={artifact}"
-        )
-
-        for index, (relative, start, source) in enumerate(examples):
-            wrapped = source if "fn main" in source else f"fn main() {{\n{source}\n}}\n"
-            source_file = temp / f"example-{index}.rs"
-            binary = temp / f"example-{index}"
-            source_file.write_text(wrapped, encoding="utf-8")
-            compile_command = [
-                *rustc, "--edition=2024", "--target", host, str(source_file), "--extern",
-                f"qubit_datatype={artifact}", "-L", f"dependency={artifact_deps}",
-                "-L", f"dependency={host_deps}",
-                "-o", str(binary),
-            ]
-            compiled = subprocess.run(compile_command, cwd=project_root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if compiled.returncode:
-                print(
-                    f"FAIL {relative}:{start}: rustc failed "
-                    f"(candidate package {package['name']}, triple {host}, "
-                    f"features {','.join(sorted(requested_features))}, rlib {artifact})",
-                    file=sys.stderr,
+            if mirror_root_node is None or set(mirror_root_node["features"]) != expected_features:
+                raise CheckError("temporary package feature set differs from candidate package features")
+            candidate_deps = {
+                (pkg["name"], pkg["version"]): (
+                    pkg.get("source"), str(Path(pkg["manifest_path"]).resolve())
                 )
-                sys.stderr.write(compiled.stderr)
-                return compiled.returncode
-            run = subprocess.run([str(binary)], cwd=project_root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if run.returncode:
-                print(f"FAIL {relative}:{start}: example exited {run.returncode}", file=sys.stderr)
-                sys.stderr.write(run.stderr)
-                return run.returncode
-            print(f"PASS {relative}:{start}")
-    return 0
+                for pkg in candidate["packages"]
+                if pkg["id"] != root_id
+            }
+            external_deps = {
+                (pkg["name"], pkg["version"]): (
+                    pkg.get("source"), str(Path(pkg["manifest_path"]).resolve())
+                )
+                for pkg in external["packages"]
+                if pkg["id"] != external_root
+            }
+            if candidate_deps != external_deps:
+                raise CheckError(
+                    "temporary package dependency paths or lock graph differ from candidate metadata"
+                )
+            command = ["cargo", "build", "--locked", "--manifest-path", str(temp / "Cargo.toml"), "--no-default-features", "--features", "converter,json", "--target", host, "--message-format=json"]
+            built = subprocess.run(command, cwd=project_root, env=env, text=True, capture_output=True)
+            if built.returncode: raise CheckError(built.stderr.strip() or built.stdout.strip() or "Cargo build failed")
+            records = [json.loads(line) for line in built.stdout.splitlines() if line.startswith("{")]
+            for index, (relative, line, _) in enumerate(examples):
+                name = f"example-{index}"
+                matches = [Path(record["executable"]) for record in records if record.get("reason") == "compiler-artifact" and record.get("target", {}).get("name") == name and record.get("executable")]
+                if len(matches) != 1: raise CheckError(f"Cargo did not report exactly one executable for {name}")
+                run = subprocess.run([str(matches[0])], cwd=project_root, env=env, text=True, capture_output=True)
+                if run.returncode: raise CheckError(f"{relative}:{line}: example exited {run.returncode}: {run.stderr.strip()}")
+                print(f"PASS {relative}:{line}")
+        return 0
+    except (OSError, KeyError, ValueError, CheckError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

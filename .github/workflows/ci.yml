@@ -26,7 +26,7 @@ jobs:
         with:
           toolchain: 1.94
       - name: Check fuzz lock and local package resolution
-        run: ./.infra/project-ci-check.local.sh
+        run: ./.infra/check-fuzz-lock.sh
   rust-ci:
     needs: fuzz-lock-preflight
     permissions:
