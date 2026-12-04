@@ -46,8 +46,26 @@
 //! the built-in matrix. Conversions are not chained
 //! implicitly.
 //!
+//! The built-in String-to-`serde_json::Value` path preserves object keys as
+//! written and keeps the last value for duplicate keys, including protocol
+//! names such as `$serde_json::private::Number`. This behavior is limited to
+//! that built-in materialization path. Generic
+//! [`AdmittedConversion::decode_json`] uses the requested type's Serde
+//! implementation; `StringMap` uses its duplicate-rejecting visitor. JSON
+//! integer or float tokens outside the supported `serde_json::Number` domain
+//! receive the value-free `NumberOutOfRange` diagnostic. The strict numeric
+//! domain also applies to JSON encoding. Once a `Value` is returned, later
+//! recursive operations such as caller-side cloning and dropping follow
+//! `serde_json::Value`'s own behavior and are outside conversion-session
+//! accounting.
+//!
 //! `NumericConversionPolicy` configures fractional-to-integer conversion,
 //! numeric-to-float rounding, and text-to-float rounding independently.
+//! For approximate comparison, positive-scale `BigDecimal` projection uses
+//! correctly rounded decimal parsing after conservative overflow and tiny
+//! value checks; negative-scale projection retains its bounded integer path.
+//! This only affects approximate comparison and does not relax strict numeric
+//! conversion.
 //! `NumericConversionLimits` and `ConversionLimits` bound resource usage
 //! separately. The strict/default profile rejects truncation and
 //! precision loss. `ConversionPolicy::lossy` permits finite

@@ -52,6 +52,12 @@ structure, input, or output usage. When this entry-count limit and another
 serialization limit would both reject the conversion, `MapEntries` takes
 precedence. A successful preflight continues through the existing transactional
 JSON encoder and retains canonical key ordering and its budget behavior.
+StringMap structural admission likewise checks the root object before its
+entries. It first visits the source order transactionally; if that fails, it
+replays entries canonically using a fixed eight-entry lexicographic prefix,
+then sorts only the remaining suffix. A rejection within the fixed prefix
+does not allocate in proportion to map size; when the prefix passes, sorting
+the suffix provides deterministic diagnostics for later failures.
 
 The public `AdmittedConversion::decode_json()` helper checks the exact bytes
 passed by the custom target against `max_text_bytes`, including whitespace,
@@ -71,6 +77,23 @@ target error; explicit tree accounting itself commits transactionally only on
 success. `encode_json()` commits encoded structure and actual output bytes when
 serialization succeeds. Item admission, source text bytes, structured nodes,
 structured payload, and encoded output bytes are distinct budgets.
+
+Built-in String-to-`serde_json::Value` decoding uses the dedicated last-wins
+object path: keys are retained as written, including protocol-looking keys,
+and duplicate keys keep the final value. This does not change
+`AdmittedConversion::decode_json::<T>`, which remains typed Serde
+deserialization, or the `StringMap` visitor, which rejects duplicates before
+materialization. JSON number tokens outside the strict `serde_json::Number`
+domain produce the value-free `NumberOutOfRange` diagnostic while preserving
+the enclosing conversion error kind and source location. The same numeric
+domain applies when encoding JSON. Once the built-in path returns a bare
+`Value`, caller-side recursive operations such as clone or drop are outside
+the conversion session's accounting and stack guarantees.
+
+On decode failure, the current decode's staged structure and payload roll back,
+while its already charged top-level item and source bytes remain. Once decode
+succeeds, those structure and payload charges stay committed even if the
+custom target later returns an error.
 
 Structured depth admission is separate from the text target deserializer's
 nesting limit. With the locked `serde_json` dependency, tested nested-array
@@ -143,22 +166,37 @@ target-conversion failure for an already admitted item is a separate step.
    delegation. Custom downstream implementations still own their behavior;
    the framework does not isolate arbitrary downstream code.
 
-## Compatibility
+## Historical API decision and current contract
 
-This is intentionally a breaking API change: downstream
-`DataConversionTarget` implementations must replace their
-`&mut ConversionSession` parameter with `AdmittedConversion` and call its
-conversion methods. The change removes a capability rather than adding a
-parallel API, keeping the extension model singular and auditable.
+The move from `&mut ConversionSession` to `AdmittedConversion` was an
+intentional API decision made before the current release line. The published
+v0.15.5 `DataConversionTarget::convert` signature already accepts
+`AdmittedConversion<'_, '_, '_>`, and `AdmittedConversion::convert` already
+enforces the same-descriptor guard. This historical change is not a new
+0.15-to-0.16 migration requirement.
 
-The same-`DataType` delegation rule also tightens behavior: custom targets that
-previously delegated across descriptors may now receive `Unsupported`. A newtype
-that only adds a domain constraint should use the wrapped type's descriptor,
-delegate, and then validate that constraint. For genuinely different semantics,
-implement the check and mapping from `source()` and use existing budget helpers
-for output; do not create a new session to bypass cumulative limits.
+The current contract is that targets receive the admitted source and bound
+policy, limits, session, and error context; same-descriptor delegation does
+not repeat top-level admission or the original structure charge. A descriptor
+mismatch returns `Unsupported` before the delegated target runs. If a newtype
+only adds a domain constraint, use the wrapped type's descriptor and check the
+constraint after delegation. For genuinely different semantics, inspect and
+map `source()` and use existing budget helpers for output; do not create a
+new session to bypass cumulative limits.
+
+The 0.15-to-0.16 migration note is separate: 0.16 replaces `chrono` temporal
+types with `time` types and changes their textual output as described in
+[Temporal text contract and migration](#temporal-text-contract-and-migration).
+That version transition does not introduce the `AdmittedConversion` decision.
 
 ## Runtime descriptors and capability discovery
+
+For approximate comparison, positive-scale `BigDecimal` projection uses
+correctly rounded decimal parsing after conservative overflow and tiny-value
+preflight. This preserves coefficient digits at rounding boundaries; very
+small values may project to signed zero and overflow falls back to exact
+comparison. Negative-scale decimals retain the bounded integer projection.
+This is an approximate-comparison rule, not a change to strict conversion.
 
 `DataType` owns its stable name and feature-independent semantic category.
 Callers use `DataType::as_str` and `DataType::category` directly.

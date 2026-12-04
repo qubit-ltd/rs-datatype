@@ -31,11 +31,17 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 | --- | --- |
 | `duration` | Duration 单位、带检查的运算、文本编解码、格式化和 Serde 适配器 |
 | `converter` | 运行时标量、字符串、Duration、映射和批量转换；包含 `duration` |
-| `time`、`big-integer`、`big-decimal`、`url`、`json` | 对应富类型的映射；需要转换时与 `converter` 组合启用 |
+| `time`、`big-integer`、`big-decimal`、`url` | 对应富类型的映射；需要转换时与 `converter` 组合启用 |
+| `json` | `serde_json::Value` 与 `StringMap` 映射；启用 `converter` 后可进行 JSON 文本和结构化转换 |
 | `big-number` | `big-integer` 与 `big-decimal` 的兼容别名 |
 | `all` | `converter` 与全部富类型 feature |
 
 富类型 feature 本身不会启用 `converter`。
+
+仅启用 `converter` 时仍可使用内置的同类型身份转换。增加 `json` 后，会启用
+String 到 `serde_json::Value`、String 到 `StringMap`、以及 `StringMap` 到
+`serde_json::Value` 的路径。JSON 文本物化为 `Value` 时保留对象键的字面拼写，重复键保留最后一个值；
+`StringMap` 则要求键唯一且值为字符串。泛型 `AdmittedConversion::decode_json::<T>` 仍使用 `T` 自己的 Serde 实现。
 
 ## 快速开始：读取部署配置
 

@@ -386,6 +386,13 @@ large-number pairs have direct comparison paths. `ConversionLimits` and
 comparison. If numbers come from untrusted input, bound their representation
 size at the input boundary.
 
+For approximate comparison, positive-scale `BigDecimal` values use correctly
+rounded decimal-to-binary64 parsing after conservative overflow and tiny-value
+preflight. This preserves low coefficient digits at rounding boundaries;
+tiny projections may become signed zero, while overflow falls back to exact
+comparison. Negative-scale decimals retain the bounded integer projection.
+This projection affects approximate comparison only, not strict conversion.
+
 ### Handle Duration text output near the upper range
 
 `Duration` to `String` output is rounded in the configured output unit. With
@@ -615,6 +622,33 @@ materialization erases repeated-key information. `Value` accepts arrays and
 objects with non-string values, while `StringMap` accepts only objects with
 unique keys and string values. Shape and duplicate failures are
 `InvalidValue` errors with a `Deserialize` JSON diagnostic.
+
+JSON text materialized by the built-in String-to-`serde_json::Value` path
+preserves literal keys, including `"$serde_json::private::Number"`, and keeps
+the last duplicate value. `StringMap` instead rejects duplicate keys while
+reading and requires string values. This special materialization does not
+change `AdmittedConversion::decode_json::<T>`, which remains typed Serde
+deserialization using `T`'s visitor.
+
+Number tokens outside the strict `serde_json::Number` domain, including an
+out-of-range integer or `1e400`, produce the value-free
+`NumberOutOfRange` diagnostic. Syntax errors remain `InvalidJson`; resource
+failures remain `LimitExceeded` without a JSON diagnostic. Available line and
+column data are retained, while input values, keys, and backend error text are
+not exposed.
+
+Decode accounting is transactional for the current value. A failed decode of
+`[0,1]` under a two-node limit rolls back its staged nodes, leaving room for a
+later decode. A successful decode of `[0]` commits its two nodes; if custom
+target work then fails, those charges remain. In both outcomes the top-level
+item and source-byte charges remain. After conversion returns a bare
+`serde_json::Value`, recursive caller operations such as clone and drop are
+outside conversion-session accounting and stack guarantees.
+
+The `AdmittedConversion` signature and same-descriptor delegation guard are
+already present in the published v0.15.5 API. Their historical adoption is
+not a new 0.15-to-0.16 migration item; the temporal type and output changes
+are documented separately in [Migrate temporal code from 0.15](#migrate-temporal-code-from-0-15).
 
 ### Control policy builder order
 

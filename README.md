@@ -35,11 +35,20 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 | --- | --- |
 | `duration` | Duration units, checked arithmetic, text codecs, formatting, and Serde adapters |
 | `converter` | Runtime scalar, string, Duration, map, and batch conversion; includes `duration` |
-| `time`, `big-integer`, `big-decimal`, `url`, `json` | Corresponding type mappings; combine with `converter` for conversion |
+| `time`, `big-integer`, `big-decimal`, `url` | Corresponding type mappings; combine with `converter` for conversion |
+| `json` | `serde_json::Value` and `StringMap` mappings; combine with `converter` for JSON text and structured conversions |
 | `big-number` | Compatibility alias for `big-integer` and `big-decimal` |
 | `all` | `converter` and every rich-type feature |
 
 Rich-type features do not enable `converter` themselves.
+
+With only `converter`, built-in same-type identity conversions remain available.
+Adding `json` enables String-to-`serde_json::Value`, String-to-`StringMap`, and
+`StringMap`-to-`serde_json::Value` paths. JSON text materialized as `Value`
+preserves object key spelling and keeps the last occurrence of duplicate keys;
+`StringMap` instead requires unique keys and string values. Generic
+`AdmittedConversion::decode_json::<T>` continues to use `T`'s Serde
+implementation.
 
 ## Quick start: typed deployment settings
 

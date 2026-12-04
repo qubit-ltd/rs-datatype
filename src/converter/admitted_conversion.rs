@@ -162,7 +162,11 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     /// This check does not normalize the input or admit and charge it again;
     /// the top-level item and source bytes have already been charged. This
     /// helper charges the decoded structure and payload as part of decoding;
-    /// successful charges remain if later target work fails.
+    /// a decode failure rolls back the structure and payload staged for that
+    /// decode, while a successful decode commits those charges even if later
+    /// target work fails. The built-in String-to-`serde_json::Value` path has
+    /// its own last-value-wins object materialization; this generic helper
+    /// continues to deserialize `T` through its Serde implementation.
     /// Structural admission applies independently of the text deserializer's
     /// own nesting limit. The default depth limit of 128 rejects depth 129 as
     /// `StructuredDepth`; a larger limit such as 150 lets the decoder handle
@@ -188,8 +192,9 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     ///
     /// Returns a JSON syntax or deserialization error, or a structured-resource
     /// error when the input bytes or decoded structure exceed their limits.
-    /// Text-limit errors retain the top-level item and source-byte charges
-    /// and add no structured or output charges.
+    /// Text-limit and decode errors retain the top-level item and source-byte
+    /// charges and roll back the current decode's staged structure and payload;
+    /// they add no output charges.
     #[cfg(feature = "json")]
     #[inline]
     pub fn decode_json<'de, T>(&mut self, input: &'de [u8]) -> Result<T, DataConversionError>
