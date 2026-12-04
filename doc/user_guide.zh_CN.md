@@ -452,9 +452,12 @@ serde_json = "1.0"
 `StructuredDepth`。若应用需要观察解码器自身的深度边界，应先提高结构深度上限：
 
 ```rust
+use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+
 let limits = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
+assert_eq!(limits.structured().max_depth(), 150);
 ```
 
 ```rust

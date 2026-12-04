@@ -57,9 +57,12 @@ JSON 编码器，保持规范键顺序和原有预算行为。
 若要观察文本反序列化器的边界，可先将上限配置为 150：
 
 ```rust
+use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+
 let limits = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
+assert_eq!(limits.structured().max_depth(), 150);
 ```
 
 此时深度 129 的已物化值可通过结构准入，文本解码则会报告反序列化错误；深度 151 仍会报告

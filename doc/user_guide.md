@@ -547,9 +547,12 @@ If the application should apply the deserializer's own boundary, configure a
 larger structural limit first:
 
 ```rust
+use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+
 let limits = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
+assert_eq!(limits.structured().max_depth(), 150);
 ```
 
 ```rust
