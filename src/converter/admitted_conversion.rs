@@ -122,10 +122,13 @@ impl<'session, 'policy, 'source> AdmittedConversion<'session, 'policy, 'source> 
     /// A different target data type is rejected before the delegated target is
     /// called. The returned [`DataConversionError`] retains the original source
     /// and active outer target types. Top-level item and input charges remain
-    /// consumed; no second admission or structured-resource charge is made.
-    /// For `Json` to `Json` and `StringMap` to either `StringMap` or `Json`,
-    /// the original materialized value was structurally admitted before this
-    /// wrapper was created.
+    /// consumed. For a materialized `Json` source delegated to
+    /// `serde_json::Value`, or a `StringMap` source delegated to
+    /// `serde_json::Value` or `HashMap<String, String>`, the original value's
+    /// structural admission is already complete and is not charged again for
+    /// that same source. Work the delegated target actually performs,
+    /// including JSON decoding, encoding, or explicit accounting helper calls,
+    /// remains charged under those operations' existing rules.
     ///
     /// # Type Parameters
     ///

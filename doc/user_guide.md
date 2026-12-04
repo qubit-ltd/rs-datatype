@@ -318,15 +318,20 @@ provides `from_type()`, `to_type()`, `source()`, JSON helpers (with `json`), and
 transactional `write_string`. The old unsafe delegation methods are no longer
 part of the API, and raw admission/accounting operations remain internal.
 
-For a materialized `Json` source targeted as `Json`, or a `StringMap` source
-targeted as `StringMap` or `Json`, the framework has already charged the
-original structure before calling the target. Delegating that same value with
-`input.convert::<Value>()` does not charge it again. By contrast,
-`decode_json()` charges the decoded structure and payload as part of decoding;
-`account_json_value()` charges a materialized value as part of that helper call.
-The accounting helper commits only on success, while successful decode charges
-remain if later target work fails. These structural node and payload budgets
-are separate from source text bytes and from the top-level item budget.
+For a materialized `Json` source targeted as `Json`, and a `StringMap` source
+targeted as `Json` or `StringMap`, the framework has already admitted and
+charged the original structure before calling the target. The matching
+delegations are `Json` and `StringMap` to `serde_json::Value`, and `StringMap`
+to `HashMap<String, String>`. Delegating that same source does not repeat its
+top-level admission or original-value structural charge. This applies only to
+the same source value; destination work actually performed still follows its
+existing accounting rules. In particular, `decode_json()` charges the decoded
+structure and payload as part of decoding, `encode_json()` charges its encoded
+value and output, and `account_json_value()` charges a materialized value as
+part of that helper call. The accounting helper commits only on success, while
+successful decode charges remain if later target work fails. These structural
+node and payload budgets are separate from source text bytes and from the
+top-level item budget.
 
 `encode_json()` charges the encoded value's structure and actual UTF-8 output
 bytes only when encoding succeeds. If a custom target later returns an error,

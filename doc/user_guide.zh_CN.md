@@ -272,9 +272,11 @@ fn main() -> Result<(), DataConversionError> {
 封装还提供 `from_type()`、`to_type()`、`source()`，以及 JSON 辅助方法（启用 `json` 时）和事务式
 `write_string`。旧的不安全委托方法已不再属于 API，原始准入和记账操作仍保持内部可见。
 
-对于物化后的 `Json` 来源转为 `Json`，以及 `StringMap` 来源转为 `StringMap` 或 `Json`，
-框架会在调用目标前为原始结构计费。此时通过 `input.convert::<Value>()` 委托同一个值不会重复扣减。
-而 `decode_json()` 会在解码过程中为生成的结构和载荷计费；`account_json_value()` 则在 helper
+对于物化后的 `Json` 来源转为 `Json`，以及 `StringMap` 来源转为 `Json` 或 `StringMap`，
+框架会在调用目标前完成原值结构准入和计费。对应委托目标分别是 `serde_json::Value`（`Json` 或
+`StringMap` 来源）和 `HashMap<String, String>`（`StringMap` 来源）。委托同一个来源不会再次执行其
+顶层准入或重复扣除原值结构；目标实际执行的工作仍按现有规则记账。例如，`decode_json()` 会在解码过程中
+为生成的结构和载荷计费，`encode_json()` 会为编码值及输出计费，而 `account_json_value()` 则在 helper
 调用时为传入的物化值计费。显式结构记账只有成功后才提交；解码成功产生的扣减会保留，即使目标随后报错。
 结构节点和载荷预算与来源文本字节、顶层条目预算相互独立。
 
