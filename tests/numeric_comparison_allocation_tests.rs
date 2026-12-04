@@ -423,18 +423,12 @@ fn test_big_decimal_approximate_overflow_projection_avoids_large_coefficient_cop
         ] {
             let (approximate, approximate_allocations, approximate_large_allocations) =
                 count_allocation_details(|| {
-                    std::hint::black_box(left).compare(
-                        std::hint::black_box(right),
-                        NumericComparisonPolicy::Approximate,
-                    )
+                    std::hint::black_box(left)
+                        .compare(std::hint::black_box(right), NumericComparisonPolicy::Approximate)
                 });
-            let (exact, exact_allocations, exact_large_allocations) =
-                count_allocation_details(|| {
-                    std::hint::black_box(left).compare(
-                        std::hint::black_box(right),
-                        NumericComparisonPolicy::Exact,
-                    )
-                });
+            let (exact, exact_allocations, exact_large_allocations) = count_allocation_details(|| {
+                std::hint::black_box(left).compare(std::hint::black_box(right), NumericComparisonPolicy::Exact)
+            });
             assert_eq!(approximate, Some(ordering), "scale={scale}");
             assert_eq!(exact, Some(ordering), "scale={scale}");
             assert_eq!(approximate_allocations, exact_allocations, "scale={scale}");

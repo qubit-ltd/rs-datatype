@@ -334,7 +334,8 @@ fn test_number_ref_approximate_extreme_scale() {
     }
 }
 
-/// Preserves exact ordering when a decimal is far outside the finite float range.
+/// Preserves exact ordering when a decimal is far outside the finite float
+/// range.
 #[cfg(feature = "big-decimal")]
 #[test]
 fn test_number_ref_approximate_large_decimal_projection_falls_back_exactly() {
@@ -347,10 +348,7 @@ fn test_number_ref_approximate_large_decimal_projection_falls_back_exactly() {
             (decimal_ref, zero_ref, Ordering::Greater),
             (zero_ref, decimal_ref, Ordering::Less),
         ] {
-            for policy in [
-                NumericComparisonPolicy::Approximate,
-                NumericComparisonPolicy::Exact,
-            ] {
+            for policy in [NumericComparisonPolicy::Approximate, NumericComparisonPolicy::Exact] {
                 assert_eq!(
                     compare_numbers(left, right, policy),
                     Some(expected),
@@ -366,18 +364,9 @@ fn test_number_ref_approximate_large_decimal_projection_falls_back_exactly() {
 #[test]
 fn test_number_ref_approximate_decimal_projection_exponent_boundary() {
     let cases = [
-        (
-            BigDecimal::new(BigInt::from(1_u8) << 1_027_usize, 1),
-            Ordering::Less,
-        ),
-        (
-            BigDecimal::new(BigInt::from(1_u8) << 1_028_usize, 1),
-            Ordering::Greater,
-        ),
-        (
-            BigDecimal::new(BigInt::from(1_u8) << 1_020_usize, -1),
-            Ordering::Less,
-        ),
+        (BigDecimal::new(BigInt::from(1_u8) << 1_027_usize, 1), Ordering::Less),
+        (BigDecimal::new(BigInt::from(1_u8) << 1_028_usize, 1), Ordering::Greater),
+        (BigDecimal::new(BigInt::from(1_u8) << 1_020_usize, -1), Ordering::Less),
         (
             BigDecimal::new(BigInt::from(1_u8) << 1_021_usize, -1),
             Ordering::Greater,
@@ -386,15 +375,8 @@ fn test_number_ref_approximate_decimal_projection_exponent_boundary() {
     let maximum = NumberRef::from(f64::MAX);
     for (decimal, expected) in cases {
         let decimal = NumberRef::from(&decimal);
-        for policy in [
-            NumericComparisonPolicy::Approximate,
-            NumericComparisonPolicy::Exact,
-        ] {
-            assert_eq!(
-                decimal.compare(maximum, policy),
-                Some(expected),
-                "policy={policy:?}"
-            );
+        for policy in [NumericComparisonPolicy::Approximate, NumericComparisonPolicy::Exact] {
+            assert_eq!(decimal.compare(maximum, policy), Some(expected), "policy={policy:?}");
             assert_eq!(
                 maximum.compare(decimal, policy),
                 Some(expected.reverse()),

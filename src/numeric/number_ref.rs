@@ -442,11 +442,7 @@ impl<'a> NumberRef<'a> {
     /// # Returns
     ///
     /// The numeric ordering, or `None` when either operand is NaN.
-    pub fn compare(
-        self,
-        right: NumberRef<'_>,
-        policy: NumericComparisonPolicy,
-    ) -> Option<Ordering> {
+    pub fn compare(self, right: NumberRef<'_>, policy: NumericComparisonPolicy) -> Option<Ordering> {
         if self.is_nan() || right.is_nan() {
             return None;
         }
@@ -478,8 +474,7 @@ impl<'a> NumberRef<'a> {
         }
         if policy == NumericComparisonPolicy::Approximate
             && (self.is_float() || right.is_float())
-            && let (Some(left), Some(right)) =
-                (self.to_approximate_f64(), right.to_approximate_f64())
+            && let (Some(left), Some(right)) = (self.to_approximate_f64(), right.to_approximate_f64())
             && left.is_finite()
             && right.is_finite()
         {
@@ -590,9 +585,7 @@ impl<'a> NumberRef<'a> {
         match (self.inner, right.inner) {
             (NumberRepr::BigInteger(left), NumberRepr::BigInteger(right)) => Some(left.cmp(right)),
             (NumberRepr::BigInteger(left), right) => compare_big_integer_to_fixed(left, right),
-            (left, NumberRepr::BigInteger(right)) => {
-                compare_big_integer_to_fixed(right, left).map(Ordering::reverse)
-            }
+            (left, NumberRepr::BigInteger(right)) => compare_big_integer_to_fixed(right, left).map(Ordering::reverse),
             _ => None,
         }
     }
@@ -680,11 +673,7 @@ impl<'a> NumberRef<'a> {
         };
         let other = Self::bounded_exact_decimal(other)?;
         let ordering = decimal.to_ref().cmp(&other.to_ref());
-        Some(if reverse {
-            ordering.reverse()
-        } else {
-            ordering
-        })
+        Some(if reverse { ordering.reverse() } else { ordering })
     }
 
     /// Creates an exact decimal for fixed-width values and finite floats.
@@ -737,17 +726,8 @@ impl<'a> NumberRef<'a> {
             Ordering::Less => Some(Ordering::Greater),
             Ordering::Greater => Some(Ordering::Less),
             Ordering::Equal => {
-                let ordering = compare_magnitude(
-                    left_significand,
-                    left_exponent,
-                    right_significand,
-                    right_exponent,
-                );
-                Some(if left_negative {
-                    ordering.reverse()
-                } else {
-                    ordering
-                })
+                let ordering = compare_magnitude(left_significand, left_exponent, right_significand, right_exponent);
+                Some(if left_negative { ordering.reverse() } else { ordering })
             }
         }
     }
