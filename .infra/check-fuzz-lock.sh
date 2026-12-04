@@ -2,6 +2,7 @@
 set -euo pipefail
 
 project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+"$project_root/.infra/lib/prepare-pinned-local-path-dependencies.sh"
 metadata_file=$(mktemp)
 trap 'rm -f "$metadata_file"' EXIT
 

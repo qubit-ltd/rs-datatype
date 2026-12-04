@@ -10,6 +10,7 @@ mkdir -p "$mock_bin" "$project/.infra/lib" "$project/.infra/ci"
 ln -s "$project_root/.infra/lib/prepare-pinned-local-path-dependencies.sh" \
     "$project/.infra/lib/prepare-pinned-local-path-dependencies.sh"
 ln -s "$project_root/.infra/bootstrap.sh" "$project/.infra/bootstrap.sh"
+ln -s "$project_root/.infra/check-fuzz-lock.sh" "$project/.infra/check-fuzz-lock.sh"
 printf '../rs-json\thttps://github.com/qubit-ltd/rs-json\t39d8be36db5ca730fa0135b9de57ae1fd710886f\n' \
     >"$project/.infra/ci/local-path-dependencies.tsv"
 
@@ -22,6 +23,7 @@ shift 2
 command=$1
 shift
 printf '%s\n' "$command $*" >>"$FIXTURE_GIT_LOG"
+printf 'GIT %s\n' "$command $*" >>"$FIXTURE_ORDER_LOG"
 case "$command" in
     init) mkdir -p "$path/.git" ;;
     remote)
@@ -53,6 +55,7 @@ MOCK_GIT
 cat >"$mock_bin/cargo" <<'MOCK_CARGO'
 #!/usr/bin/env bash
 printf '%s\n' invoked >>"$FIXTURE_CARGO_LOG"
+printf '%s\n' CARGO >>"$FIXTURE_ORDER_LOG"
 exit 92
 MOCK_CARGO
 chmod +x "$mock_bin/git" "$mock_bin/cargo"
@@ -61,6 +64,7 @@ export PATH="$mock_bin:$PATH"
 export FIXTURE_EXPECTED_SHA=39d8be36db5ca730fa0135b9de57ae1fd710886f
 export FIXTURE_GIT_LOG="$fixture/git.log"
 export FIXTURE_CARGO_LOG="$fixture/cargo.log"
+export FIXTURE_ORDER_LOG="$fixture/order.log"
 
 # Cold preparation must fetch the exact TSV SHA and publish a checkout only after validation.
 export FIXTURE_GIT_MODE=correct
@@ -90,4 +94,15 @@ if "$project/.infra/bootstrap.sh" .infra/bin/ci-check.sh >"$fixture/bootstrap.ou
 fi
 [[ ! -e "$FIXTURE_CARGO_LOG" ]]
 rg -q 'SHA mismatch' "$fixture/bootstrap.out"
+
+# The shared verify task invokes this script directly; it must validate before Cargo too.
+export FIXTURE_GIT_MODE=correct
+if "$project/.infra/check-fuzz-lock.sh" >"$fixture/fuzz-check.out" 2>&1; then
+    echo "error: Cargo spy unexpectedly produced a valid fuzz metadata response" >&2
+    exit 1
+fi
+[[ -e "$FIXTURE_CARGO_LOG" ]]
+last_git_line=$(rg -n '^GIT status --porcelain' "$FIXTURE_ORDER_LOG" | tail -n 1 | cut -d: -f1)
+cargo_line=$(rg -n '^CARGO$' "$FIXTURE_ORDER_LOG" | cut -d: -f1)
+[[ -n "$last_git_line" && -n "$cargo_line" && "$last_git_line" -lt "$cargo_line" ]]
 echo "pinned-source fixtures passed: cold exact SHA, correct warm, wrong SHA/origin, dirty, pre-Cargo rejection"
