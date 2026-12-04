@@ -104,11 +104,6 @@ def _config_target_entries(
 
 def configured_target(project_root: Path, env: dict[str, str]) -> tuple[list[str], str]:
     """Resolve Cargo's build.target from its environment and config-file hierarchy."""
-    if "CARGO_BUILD_TARGET" in env:
-        value = env["CARGO_BUILD_TARGET"]
-        if not value.strip():
-            raise CheckError("CARGO_BUILD_TARGET is empty; cannot safely resolve Cargo target")
-        return [value], "CARGO_BUILD_TARGET"
     cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo")).expanduser()
     if not cargo_home.is_absolute():
         cargo_home = project_root / cargo_home
@@ -126,16 +121,32 @@ def configured_target(project_root: Path, env: dict[str, str]) -> tuple[list[str
             config_paths.insert(0, candidate)
             break
     merged: list[str] = []
-    merged_is_array = False
+    merged_is_array: bool | None = None
     source = "Cargo default host target"
     for config_path in config_paths:
         for values, config_source, is_array in _config_target_entries(config_path, set()):
-            if is_array and merged_is_array:
+            if merged_is_array is not None and is_array != merged_is_array:
+                earlier_type = "array" if merged_is_array else "string"
+                later_type = "array" if is_array else "string"
+                raise CheckError(
+                    "Cargo build.target type conflict: "
+                    f"{source} provides a {earlier_type}, but {config_source} provides a "
+                    f"{later_type}; Cargo rejects merging a {later_type} into a {earlier_type}"
+                )
+            if is_array and merged_is_array is True:
                 merged.extend(values)
             else:
                 merged = values.copy()
                 merged_is_array = is_array
             source = config_source
+    # Cargo still loads and validates every config and include when the target
+    # is selected through the environment. Apply that higher-priority value only
+    # after config resolution has succeeded.
+    if "CARGO_BUILD_TARGET" in env:
+        value = env["CARGO_BUILD_TARGET"]
+        if not value.strip():
+            raise CheckError("CARGO_BUILD_TARGET is empty; cannot safely resolve Cargo target")
+        return [value], "CARGO_BUILD_TARGET"
     # Cargo's empty target list means no explicit cross target: use host.
     return merged or ["host-tuple"], source
 
@@ -196,6 +207,136 @@ def config_self_test() -> None:
             if "cannot parse Cargo config" not in str(error): raise
         else: raise CheckError("missing required include unexpectedly passed")
         print("PASS Cargo config negative case: required include is readable")
+
+        # Exercise the merge contract against Cargo itself from outside the
+        # repository, so these fixtures run as part of the normal project hook.
+        rustc = shlex.split(os.environ.get("RUSTC", "rustc"))
+        rustc_info = subprocess.run([*rustc, "-vV"], text=True, capture_output=True)
+        if rustc_info.returncode:
+            raise CheckError("cannot identify Cargo oracle host: " + rustc_info.stderr.strip())
+        host = next((line.removeprefix("host: ") for line in rustc_info.stdout.splitlines() if line.startswith("host: ")), None)
+        if host is None:
+            raise CheckError("selected rustc did not report a host triple")
+        cargo_version = subprocess.run(["cargo", "--version"], text=True, capture_output=True)
+        if cargo_version.returncode:
+            raise CheckError("cannot identify Cargo oracle version: " + cargo_version.stderr.strip())
+        print(f"Cargo config oracle: {cargo_version.stdout.strip()}")
+
+        oracle_root = root / "oracle"
+        (oracle_root / "src").mkdir(parents=True)
+        (oracle_root / ".cargo").mkdir()
+        oracle_home = root / "oracle-home"
+        oracle_home.mkdir()
+        (oracle_root / "Cargo.toml").write_text(
+            '[package]\nname = "markdown-config-oracle"\nversion = "0.1.0"\nedition = "2024"\n',
+            encoding="utf-8",
+        )
+        (oracle_root / "src/main.rs").write_text("fn main() {}\n", encoding="utf-8")
+        oracle_env = os.environ.copy()
+        oracle_env["CARGO_HOME"] = str(oracle_home)
+        oracle_env.pop("CARGO_BUILD_TARGET", None)
+        lock = subprocess.run(
+            ["cargo", "generate-lockfile", "--offline", "--manifest-path", str(oracle_root / "Cargo.toml")],
+            cwd=oracle_root, env=oracle_env, text=True, capture_output=True,
+        )
+        if lock.returncode:
+            raise CheckError("Cargo config oracle could not create a locked fixture: " + lock.stderr.strip())
+
+        def cargo_oracle(label: str, env: dict[str, str], native: bool, expect_merge_error: bool = False) -> None:
+            metadata = subprocess.run(
+                ["cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(oracle_root / "Cargo.toml")],
+                cwd=oracle_root, env=env, text=True, capture_output=True,
+            )
+            diagnostics = metadata.stderr
+            if expect_merge_error:
+                if metadata.returncode == 0 or "failed to merge key `target`" not in diagnostics:
+                    raise CheckError(f"Cargo metadata did not diagnose {label}: {diagnostics.strip()}")
+                native_check = subprocess.run(
+                    ["cargo", "check", "--locked", "--manifest-path", str(oracle_root / "Cargo.toml"), "--target", host],
+                    cwd=oracle_root, env=env, text=True, capture_output=True,
+                )
+                if native_check.returncode == 0 or "failed to merge key `target`" not in native_check.stderr:
+                    raise CheckError(f"Cargo native command did not diagnose {label}: {native_check.stderr.strip()}")
+                return
+            if metadata.returncode:
+                raise CheckError(f"Cargo metadata rejected legal config {label}: {metadata.stderr.strip()}")
+            if native:
+                native_check = subprocess.run(
+                    ["cargo", "check", "--locked", "--manifest-path", str(oracle_root / "Cargo.toml"), "--target", host],
+                    cwd=oracle_root, env=env, text=True, capture_output=True,
+                )
+                if native_check.returncode:
+                    raise CheckError(f"Cargo native command rejected legal config {label}: {native_check.stderr.strip()}")
+
+        # Mirror Cargo's two distinct merge rules and ensure env selection does
+        # not hide a bad included layer, even when that environment target is cross.
+        for label, earlier, later in (
+            ("string then array", 'target = "aarch64-unknown-linux-gnu"', 'target = ["x86_64-unknown-linux-gnu"]'),
+            ("array then string", 'target = ["aarch64-unknown-linux-gnu"]', 'target = "x86_64-unknown-linux-gnu"'),
+            ("empty array then string", 'target = []', 'target = "x86_64-unknown-linux-gnu"'),
+        ):
+            write(oracle_root / "included.toml", f"[build]\n{earlier}\n")
+            write(oracle_root / ".cargo" / "config.toml", f'include = ["../included.toml"]\n[build]\n{later}\n')
+            for env_target in (None, "aarch64-unknown-linux-gnu"):
+                merged_env = oracle_env.copy()
+                if env_target is not None:
+                    merged_env["CARGO_BUILD_TARGET"] = env_target
+                try:
+                    configured_target(oracle_root, merged_env)
+                except CheckError as error:
+                    if "build.target type conflict" not in str(error):
+                        raise
+                else:
+                    raise CheckError(f"config resolver accepted invalid {label} include layers")
+                cargo_oracle(f"{label} include layers", merged_env, native=False, expect_merge_error=True)
+            print(f"PASS Cargo config type conflict: {label}, including env-selected cross target")
+
+        # Cargo config layers of the same kind retain the existing legal cases;
+        # each native case receives a locked metadata and real native check.
+        legal_oracle_cases = (
+            ("default", None, None),
+            ("explicit host", None, f'[build]\ntarget = "{host}"\n'),
+            ("host tuple", None, '[build]\ntarget = "host-tuple"\n'),
+            ("empty array", None, '[build]\ntarget = []\n'),
+            ("host plus cross", None, f'[build]\ntarget = ["{host}", "aarch64-unknown-linux-gnu"]\n'),
+            ("pure cross", None, '[build]\ntarget = ["aarch64-unknown-linux-gnu"]\n'),
+            ("included arrays", f'[build]\ntarget = ["{host}"]\n', '[build]\ntarget = ["aarch64-unknown-linux-gnu"]\n'),
+        )
+        for name, included_content, local_content in legal_oracle_cases:
+            config_path = oracle_root / ".cargo" / "config.toml"
+            include_path = oracle_root / "included.toml"
+            if included_content is None:
+                include_path.unlink(missing_ok=True)
+                config_path.write_text(local_content or "", encoding="utf-8")
+            else:
+                include_path.write_text(included_content, encoding="utf-8")
+                config_path.write_text(f'include = ["../included.toml"]\n{local_content}', encoding="utf-8")
+            legal_env = oracle_env.copy()
+            should_run, _ = configured_target(oracle_root, legal_env)
+            expected_native = name != "pure cross"
+            selected_native, _ = resolve_targets(oracle_root, legal_env, host)
+            if selected_native != expected_native or ("host-tuple" in should_run or host in should_run) != expected_native:
+                raise CheckError(f"config fixture {name} selected unexpected targets: {should_run}")
+            cargo_oracle(name, legal_env, native=expected_native)
+            print(f"PASS Cargo oracle config: {name}")
+        (oracle_home / "config.toml").write_text('[build]\ntarget = "aarch64-unknown-linux-gnu"\n', encoding="utf-8")
+        (oracle_root / ".cargo" / "config.toml").write_text(f'[build]\ntarget = "{host}"\n', encoding="utf-8")
+        priority_env = oracle_env.copy()
+        selected, _ = configured_target(oracle_root, priority_env)
+        if selected != [host]:
+            raise CheckError(f"project Cargo config did not override Cargo home config: {selected}")
+        cargo_oracle("Cargo home/project priority", priority_env, native=True)
+        print("PASS Cargo config oracle: Cargo home/project priority")
+        # CARGO_BUILD_TARGET has higher precedence, but included layers are still
+        # parsed and merged before the Markdown gate decides whether to skip.
+        (oracle_root / "included.toml").write_text(f'[build]\ntarget = "{host}"\n', encoding="utf-8")
+        (oracle_root / ".cargo" / "config.toml").write_text('include = ["../included.toml"]\n', encoding="utf-8")
+        env_cross = oracle_env.copy()
+        env_cross["CARGO_BUILD_TARGET"] = "aarch64-unknown-linux-gnu"
+        if resolve_targets(oracle_root, env_cross, host)[0]:
+            raise CheckError("non-native CARGO_BUILD_TARGET should skip Markdown examples")
+        cargo_oracle("non-native environment target", env_cross, native=False)
+        print("PASS Cargo config env target: include is validated before non-native skip")
 
 
 DEPENDENCY_TABLES = {"dependencies", "dev-dependencies", "build-dependencies"}
@@ -395,6 +536,11 @@ def main() -> int:
         except (OSError, KeyError, ValueError, CheckError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
+    try:
+        config_self_test()
+    except (OSError, KeyError, ValueError, CheckError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     root = arguments.root.resolve()
     project_root = Path(__file__).resolve().parent.parent
     try:
