@@ -469,8 +469,7 @@ fn test_fixed_map_budget_regressions_cover_success_and_late_rejections() {
         .map(|index| (format!("key-{index:02}-é-\\\""), format!("v{index}")))
         .collect::<HashMap<_, _>>();
     let ordered = source.iter().collect::<std::collections::BTreeMap<_, _>>();
-    let expected =
-        serde_json::to_string(&ordered).expect("fixed string map serializes as JSON");
+    let expected = serde_json::to_string(&ordered).expect("fixed string map serializes as JSON");
     let policy = ConversionPolicy::default();
 
     for limit in [0, 1, 8, 16, 22, 24, 32, 64, 128, expected.len() as u64] {
@@ -484,8 +483,7 @@ fn test_fixed_map_budget_regressions_cover_success_and_late_rejections() {
         let mut borrowed_session = ConversionSession::new(&policy, &limits);
         let borrowed = DataConverter::from(&source).to_in::<String>(&mut borrowed_session);
         let mut owned_session = ConversionSession::new(&policy, &limits);
-        let owned =
-            DataConverter::from(source.clone()).into_target_in::<String>(&mut owned_session);
+        let owned = DataConverter::from(source.clone()).into_target_in::<String>(&mut owned_session);
         let success = match (borrowed, owned) {
             (Ok(borrowed), Ok(owned)) => {
                 assert_eq!(borrowed, expected);
@@ -493,10 +491,7 @@ fn test_fixed_map_budget_regressions_cover_success_and_late_rejections() {
                 true
             }
             (Err(borrowed), Err(owned)) => {
-                assert_eq!(
-                    borrowed.resource(),
-                    Some(ConversionResource::OutputBytes)
-                );
+                assert_eq!(borrowed.resource(), Some(ConversionResource::OutputBytes));
                 assert_eq!(borrowed.kind(), owned.kind());
                 assert_eq!(borrowed.requested(), owned.requested());
                 assert_eq!(borrowed.remaining(), owned.remaining());
@@ -526,10 +521,7 @@ fn test_fixed_map_budget_regressions_cover_success_and_late_rejections() {
         let error = DataConverter::from(&source)
             .to_in::<HashMap<String, String>>(&mut session)
             .expect_err("the next canonical map entry exceeds the payload budget");
-        assert_eq!(
-            error.resource(),
-            Some(ConversionResource::StructuredPayloadBytes)
-        );
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
         assert_eq!(session.structured_nodes_used(), 0);
         assert_eq!(session.structured_payload_bytes_used(), 0);
     }

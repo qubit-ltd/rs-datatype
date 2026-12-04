@@ -63,10 +63,7 @@ fn input_driven_map(data: &[u8]) -> HashMap<String, String> {
         .map(|index| {
             let key_piece = fuzz_fragment(data, &mut cursor);
             let value_piece = fuzz_fragment(data, &mut cursor);
-            (
-                format!("key-{index:02}-{key_piece}"),
-                format!("value-{value_piece}"),
-            )
+            (format!("key-{index:02}-{key_piece}"), format!("value-{value_piece}"))
         })
         .collect()
 }
@@ -81,21 +78,12 @@ fn fuzz_fragment(data: &[u8], cursor: &mut usize) -> &'static str {
 
 fn output_limits(limit: u64) -> ConversionLimits {
     ConversionLimits::builder()
-        .operation_limits(
-            ConversionOperationLimits::builder()
-                .max_output_bytes(limit)
-                .build(),
-        )
+        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(limit).build())
         .build()
 }
 
 /// Compares borrowed and owned integer output with an independent reference.
-fn assert_borrowed_and_owned_number(
-    number: i128,
-    policy: &ConversionPolicy,
-    limits: &ConversionLimits,
-    limit: u64,
-) {
+fn assert_borrowed_and_owned_number(number: i128, policy: &ConversionPolicy, limits: &ConversionLimits, limit: u64) {
     let expected = number.to_string();
     let mut borrowed_session = ConversionSession::new(policy, limits);
     let borrowed_result = DataConverter::from(number).to_in::<String>(&mut borrowed_session);
@@ -109,30 +97,20 @@ fn assert_borrowed_and_owned_number(
 }
 
 /// Compares borrowed and owned unchanged text with an independent reference.
-fn assert_borrowed_and_owned_text(
-    text: &str,
-    policy: &ConversionPolicy,
-    limits: &ConversionLimits,
-    limit: u64,
-) {
+fn assert_borrowed_and_owned_text(text: &str, policy: &ConversionPolicy, limits: &ConversionLimits, limit: u64) {
     let mut borrowed_session = ConversionSession::new(policy, limits);
     let borrowed_result = DataConverter::from(text).to_in::<String>(&mut borrowed_session);
     assert_budget_result(&borrowed_result, &borrowed_session, limit);
     assert_expected_output(&borrowed_result, text, limit, true);
     let mut owned_session = ConversionSession::new(policy, limits);
-    let owned_result =
-        DataConverter::from(text.to_owned()).into_target_in::<String>(&mut owned_session);
+    let owned_result = DataConverter::from(text.to_owned()).into_target_in::<String>(&mut owned_session);
     assert_budget_result(&owned_result, &owned_session, limit);
     assert_expected_output(&owned_result, text, limit, true);
     assert_equivalent_results(&borrowed_result, &owned_result);
 }
 
 /// Compares one input-selected output-budget scenario with ordered JSON.
-fn assert_borrowed_and_owned_map(
-    map: &HashMap<String, String>,
-    policy: &ConversionPolicy,
-    limit: u64,
-) {
+fn assert_borrowed_and_owned_map(map: &HashMap<String, String>, policy: &ConversionPolicy, limit: u64) {
     let ordered = map.iter().collect::<BTreeMap<_, _>>();
     let expected = serde_json::to_string(&ordered).expect("bounded string maps serialize as JSON");
     let limits = output_limits(limit);
@@ -141,8 +119,7 @@ fn assert_borrowed_and_owned_map(
     assert_budget_result(&borrowed_result, &borrowed_session, limit);
     assert_expected_output(&borrowed_result, &expected, limit, false);
     let mut owned_session = ConversionSession::new(policy, &limits);
-    let owned_result =
-        DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
+    let owned_result = DataConverter::from(map.clone()).into_target_in::<String>(&mut owned_session);
     assert_budget_result(&owned_result, &owned_session, limit);
     assert_expected_output(&owned_result, &expected, limit, false);
     assert_equivalent_results(&borrowed_result, &owned_result);
@@ -167,10 +144,7 @@ fn assert_map_structured_rejection(map: &HashMap<String, String>, policy: &Conve
     let error = DataConverter::from(map)
         .to_in::<HashMap<String, String>>(&mut session)
         .expect_err("the input-selected payload budget rejects a later canonical entry");
-    assert_eq!(
-        error.resource(),
-        Some(ConversionResource::StructuredPayloadBytes)
-    );
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
 }
@@ -213,11 +187,7 @@ fn assert_equivalent_results(
 }
 
 /// Checks one conversion result against its independent output-budget session.
-fn assert_budget_result(
-    result: &Result<String, DataConversionError>,
-    session: &ConversionSession<'_>,
-    limit: u64,
-) {
+fn assert_budget_result(result: &Result<String, DataConversionError>, session: &ConversionSession<'_>, limit: u64) {
     match result {
         Ok(text) => {
             let length = u64::try_from(text.len()).expect("bounded fuzz output fits u64");
