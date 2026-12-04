@@ -29,14 +29,16 @@
 //! `HashMap<String, String>` always has the `StringMap` descriptor through
 //! [`DataTypeOf`], including in the default feature set; conversion requires
 //! `converter` and the relevant paths are feature-gated.
-//! JSON text decoded as `serde_json::Value` follows `serde_json`
-//! materialization semantics, including keeping the last value for duplicate
-//! object keys. `StringMap` uses a duplicate-aware visitor and accepts only
-//! objects with unique keys and string values; duplicate keys can only be
-//! rejected before materialization discards their repeated occurrence. Arrays
-//! and objects with non-string values are valid `Value` targets but invalid
-//! `StringMap` targets, reported as `InvalidValue` with a `Deserialize` JSON
-//! diagnostic. Discover paths compiled into the current build with
+//! Built-in JSON text to `serde_json::Value` uses a dedicated last-wins
+//! materializer: it preserves literal keys and keeps the final value for
+//! duplicate object keys. Generic `AdmittedConversion::decode_json::<T>`
+//! remains typed Serde deserialization using `T`'s implementation. JSON text
+//! to `StringMap` uses a separate duplicate-aware visitor and accepts only
+//! objects with unique keys and string values; it rejects duplicates before
+//! materialization discards their repeated occurrence. Arrays and objects with
+//! non-string values are valid `Value` targets but invalid `StringMap` targets,
+//! reported as `InvalidValue` with a `Deserialize` JSON diagnostic. Discover
+//! paths compiled into the current build with
 //! [`ConversionCapabilities::supports`](https://docs.rs/qubit-datatype/latest/qubit_datatype/struct.ConversionCapabilities.html#method.supports)
 //! and
 //! [`ConversionCapabilities::supported_targets`](https://docs.rs/qubit-datatype/latest/qubit_datatype/struct.ConversionCapabilities.html#method.supported_targets).
@@ -66,16 +68,20 @@
 //! operations such as caller-side cloning and dropping follow
 //! `serde_json::Value`'s own behavior and are outside conversion-session
 //! accounting.
+//! JSON decode diagnostics report character columns for `InvalidJson` and
+//! `NumberOutOfRange`, and byte columns for `Deserialize`. JSON serialization
+//! failures and budget errors have no decode diagnostic.
 //!
 //! Built-in String-to-`Value` conversion checks normalized text size, admits
 //! the value against the root-counted structural budget, then materializes
-//! last-wins JSON with a separate 127-container limit. Structural depth counts
-//! the root scalar or container as depth one; the text limit counts open
-//! arrays and objects. Thus depth 129 is rejected first as `StructuredDepth`
-//! under the default depth 128, while raising that budget allows the text
-//! container limit to report a `Deserialize` diagnostic. Generic typed
-//! decoding and already materialized `Value` conversion do not use this
-//! built-in text container limit.
+//! last-wins JSON with a 127-open-container limit. Structural depth counts the
+//! root scalar or container as depth one. Therefore 127 nested containers
+//! followed by a scalar succeed at depth 128; an empty terminal container at
+//! that same structural depth reaches the text decoder's `Deserialize`
+//! boundary. Depth 129 is rejected first as `StructuredDepth` under the
+//! default depth 128; raising that budget reveals the text boundary for a
+//! terminal scalar as well. Generic typed decoding and already materialized
+//! `Value` conversion do not use this built-in text container limit.
 //!
 //! `NumericConversionPolicy` configures fractional-to-integer conversion,
 //! numeric-to-float rounding, and text-to-float rounding independently.

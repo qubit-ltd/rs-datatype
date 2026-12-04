@@ -126,6 +126,17 @@ fn test_json_conversion_diagnostic_counts_syntax_columns_as_characters() {
 }
 
 #[test]
+fn test_json_conversion_diagnostic_counts_number_range_columns_as_characters() {
+    let error = DataConverter::from(r#"{"字":18446744073709551616}"#)
+        .to::<Value>()
+        .expect_err("the integer exceeds the strict u64 domain");
+    let diagnostic = error.json_diagnostic().expect("range diagnostic retained");
+    assert_eq!(diagnostic.category(), JsonConversionErrorCategory::NumberOutOfRange);
+    assert_eq!(diagnostic.line(), Some(1));
+    assert_eq!(diagnostic.column(), Some(6));
+}
+
+#[test]
 fn test_json_conversion_diagnostic_follows_normalized_text() {
     let policy = ConversionPolicy::builder()
         .string_policy(StringConversionPolicy::builder().trim(true).build())

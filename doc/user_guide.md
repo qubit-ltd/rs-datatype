@@ -21,10 +21,16 @@ numeric comparison. Enable `duration` for Duration text and Serde adapters;
 enable `converter` for runtime conversion. Rich-type features such as `time`,
 `big-integer`, `big-decimal`, `url`, and `json` add their mappings, but require
 `converter` to participate in conversion. `HashMap<String, String>` always has
-the `StringMap` descriptor through `DataTypeOf`, even with default features.
-JSON conversion uses a strict token domain: negative integers must fit `i64`,
-nonnegative integers must fit `u64`, and fractions or exponents must be finite
-as `f64`. `NumberOutOfRange` retains decoder coordinates. With
+the `StringMap` descriptor through `DataTypeOf`, even with default features;
+the descriptor mapping is independent of `converter`. With `converter`, the
+same-descriptor identity path is available; `converter,json` adds text parsing
+and formatting paths. JSON conversion uses a strict token domain: negative
+integers must fit `i64`, nonnegative integers must fit `u64`, and fractions or
+exponents must be finite
+as `f64`. `NumberOutOfRange` retains decoder coordinates. `InvalidJson` and
+`NumberOutOfRange` columns count Unicode characters, while `Deserialize`
+columns count UTF-8 bytes. JSON `Serialization` and budget failures have no
+diagnostic. With
 `serde_json/arbitrary_precision`, an already materialized `Value` such as
 `1e400` can preserve identity, while text decoding and JSON encoding still
 reject it.
@@ -365,10 +371,9 @@ target type. The top-level item and successfully charged input bytes remain
 used, but the rejected delegation adds no further charges and does not roll
 back those earlier charges.
 
-This tightens behavior for custom targets that previously delegated across
-descriptors: such a chain may now return `Unsupported`. If the newtype only adds
-a domain constraint, give it the wrapped type's `DataType`, delegate, then check
-the domain rule. For genuinely different semantics, implement the range check and
+Cross-descriptor delegation returns `Unsupported` before the delegated target
+runs. If the newtype only adds a domain constraint, give it the wrapped type's
+`DataType`, delegate, then check the domain rule. For genuinely different semantics, implement the range check and
 mapping from `source()` in the custom target and use the existing budget helpers
 for output. Do not create another session to avoid cumulative limits.
 
@@ -568,13 +573,15 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 serde_json = "1.0"
 ```
 
-Built-in String-to-`Value` conversion checks normalized text bytes, then
-admits root-counted structure, then materializes last-wins JSON with a separate
-127-container text limit. Root depth counts the scalar or container as one;
-the text limit counts open arrays and objects. Generic typed decoding and an
-already materialized `Value` do not use this built-in text limit. The default
-`max_depth` is 128, so depth 129 is rejected first as `StructuredDepth`; with
-a larger structural limit the text decoder reports `Deserialize`:
+Built-in String-to-`Value` conversion checks normalized text bytes, admits
+root-counted structure, then uses a dedicated last-wins materializer limited
+to 127 open containers. Root depth counts the scalar or container as one.
+Thus 127 containers followed by a scalar succeed at depth 128; an empty
+terminal container at that same depth tries to open the 128th container and
+reports `Deserialize`. Depth 129 with a terminal scalar is rejected first as
+`StructuredDepth` under the default `max_depth` 128; a larger structural limit
+reveals the text decoder boundary. Generic typed decoding and an already
+materialized `Value` do not use this built-in text limit:
 
 <!-- rust-example-test: structured-depth -->
 ```rust
@@ -604,6 +611,12 @@ let text_error = DataConverter::from(depth_129.as_str())
     .to_with::<serde_json::Value>(&policy, &extended)
     .expect_err("the built-in text container limit is reached");
 assert_eq!(text_error.json_diagnostic().unwrap().category(),
+    qubit_datatype::JsonConversionErrorCategory::Deserialize);
+let depth_128_empty_container = format!("{}[]{}", "[".repeat(127), "]".repeat(127));
+let empty_error = DataConverter::from(depth_128_empty_container.as_str())
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .expect_err("the empty terminal container opens the 128th container");
+assert_eq!(empty_error.json_diagnostic().unwrap().category(),
     qubit_datatype::JsonConversionErrorCategory::Deserialize);
 let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
     serde_json::Value::Array(vec![value]));
@@ -650,39 +663,38 @@ The same checks apply when the source is already a materialized
 `serde_json::Value`. A zero depth limit rejects even a root scalar because its
 depth is one; zero sequence or map limits accept only empty containers.
 
-The built-in String-to-`Value` text path checks normalized text bytes, then
-performs root-counted structural admission, then limits last-wins materialization
-to 127 nested containers. Structural depth counts the root as one; the text
-container limit counts arrays and objects, not the terminal scalar. Thus the
-default structural limit 128 rejects depth 129 first. With a structural limit
-of 150, built-in text at depth 129 reports `Deserialize`, while an already
-materialized depth-129 value passes admission. Depth 151 is rejected by the
-structural limit. A custom target's `AdmittedConversion::decode_json` uses the
-bytes it is given and calls Serde after structural admission.
+The built-in String-to-`Value` text path checks normalized text bytes, performs
+root-counted structural admission, then uses its dedicated last-wins
+materializer, which allows at most 127 open containers. Structural depth counts
+the root as one. Therefore 127 containers followed by a scalar reach depth 128
+successfully, while an empty terminal container at the same depth attempts to
+open container 128 and reports `Deserialize`. The default structural limit
+rejects depth 129 first; with a limit of 150, depth-129 text reaches the text
+decoder boundary, while an already materialized depth-129 value passes
+admission. Depth 151 is rejected structurally. Generic typed decoding and
+custom `AdmittedConversion::decode_json` use the requested Serde type and do
+not use this built-in materializer limit; the custom helper decodes the bytes
+it receives after structural admission.
 
-JSON text converted to `serde_json::Value` uses `structured.rs` to deserialize
-through `serde_json`; repeated object keys therefore follow that backend's
-materialization behavior, which keeps the last value for `{"a":"first","a":"last"}`.
-`StringMap` uses a separate `StringMapVisitor` that checks each key while
-reading the object and rejects duplicates. This check must happen before JSON
-materialization erases repeated-key information. `Value` accepts arrays and
-objects with non-string values, while `StringMap` accepts only objects with
-unique keys and string values. Shape and duplicate failures are
-`InvalidValue` errors with a `Deserialize` JSON diagnostic.
-
-JSON text materialized by the built-in String-to-`serde_json::Value` path
-preserves literal keys, including `"$serde_json::private::Number"`, and keeps
-the last duplicate value. `StringMap` instead rejects duplicate keys while
-reading and requires string values. This special materialization does not
-change `AdmittedConversion::decode_json::<T>`, which remains typed Serde
-deserialization using `T`'s visitor.
+Built-in JSON text to `serde_json::Value` uses a dedicated last-wins
+materializer. It preserves literal keys, including backend-looking names, and
+keeps the last value for duplicate keys. This behavior is separate from generic
+`AdmittedConversion::decode_json::<T>`, which remains typed Serde
+deserialization using `T`'s implementation. String-to-`StringMap` uses a
+separate `StringMapVisitor` that checks each key while reading and rejects
+duplicates before materialization erases repeated-key information. `Value`
+accepts arrays and objects with non-string values, while `StringMap` accepts
+only objects with unique keys and string values. Shape and duplicate failures
+are `InvalidValue` errors with a `Deserialize` JSON diagnostic.
 
 Number tokens outside the strict `serde_json::Number` domain, including an
 out-of-range integer or `1e400`, produce the value-free
 `NumberOutOfRange` diagnostic. Syntax errors remain `InvalidJson`; resource
 failures remain `LimitExceeded` without a JSON diagnostic. Available line and
 column data are retained, while input values, keys, and backend error text are
-not exposed.
+not exposed. `InvalidJson` and `NumberOutOfRange` columns count Unicode
+characters; `Deserialize` columns count UTF-8 bytes. JSON `Serialization`
+failures and budget errors have no diagnostic.
 
 Decode accounting is transactional for the current value. A failed decode of
 `[0,1]` under a two-node limit rolls back its staged nodes, leaving room for a
@@ -818,10 +830,10 @@ assert_eq!(diagnostic.column(), Some(1));
 ```
 
 The line number is one-based. Coordinates refer to the text passed to the
-decoder, which may be normalized text. `InvalidJson` columns count Unicode
-characters; `Deserialize` columns count UTF-8 bytes. A decoder may omit either
-coordinate, so neither coordinate is guaranteed for every category or entry
-point; an omitted coordinate is `None`. The diagnostic stores no input value,
+decoder, which may be normalized text. `InvalidJson` and `NumberOutOfRange`
+columns count Unicode characters; `Deserialize` columns count UTF-8 bytes. A
+decoder may omit either coordinate, so neither coordinate is guaranteed for
+every category or entry point; an omitted coordinate is `None`. The diagnostic stores no input value,
 object key, or backend message. Budget failures remain `LimitExceeded` errors
 and have no JSON diagnostic. Adding this metadata does not change public error
 equality: diagnostics are not part of `DataConversionError` equality.

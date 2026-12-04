@@ -320,6 +320,9 @@ impl DataConversionError {
     ///
     /// This diagnostic contains only a stable category and optional location;
     /// it does not retain source text and does not affect error equality.
+    /// `InvalidJson` and `NumberOutOfRange` columns count Unicode characters;
+    /// `Deserialize` columns count UTF-8 bytes. JSON serialization failures
+    /// and budget failures have no diagnostic.
     ///
     /// Returns `None` for non-JSON failures and JSON budget failures.
     ///

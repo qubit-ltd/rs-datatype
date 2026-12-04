@@ -106,7 +106,7 @@ while its already charged top-level item and source bytes remain. Once decode
 succeeds, those structure and payload charges stay committed even if the
 custom target later returns an error.
 
-Built-in String-to-`Value` conversion checks normalized text bytes, admits the value under the root-counted structural budget, and then materializes last-wins JSON through a separate text container limit. Structural depth counts the root scalar or container as one; the text limit counts nested arrays and objects and is 127 containers. Generic `AdmittedConversion::decode_json::<T>` and already materialized `Value` paths do not use this built-in container limit. With the locked `serde_json` dependency, depth 128 succeeds, while depth 129 is first rejected by the default structural limit 128. Raising that limit reveals the text decoder's `Deserialize` boundary. The following marked example asserts both limits:
+Built-in String-to-`Value` conversion checks normalized text bytes, admits the value under the root-counted structural budget, and then uses its dedicated last-wins materializer with a 127-open-container limit. Structural depth counts the root scalar or container as one. Thus 127 nested containers followed by a terminal scalar succeed at depth 128; an empty terminal container at that same structural depth reaches the text decoder's `Deserialize` boundary because it opens a 128th container. Depth 129 with a terminal scalar is first rejected by the default structural limit 128; raising that limit reveals the text decoder's boundary. Generic `AdmittedConversion::decode_json::<T>` and already materialized `Value` paths do not use this built-in container limit. The following marked example asserts these boundaries:
 
 <!-- rust-example-test: structured-depth -->
 ```rust
@@ -139,6 +139,13 @@ let text_error = DataConverter::from(depth_129.as_str())
     .expect_err("the built-in text container limit is reached");
 assert_eq!(text_error.json_diagnostic().unwrap().category(),
     qubit_datatype::JsonConversionErrorCategory::Deserialize);
+let depth_128_empty_container = format!("{}[]{}", "[".repeat(127), "]".repeat(127));
+let empty_error = DataConverter::from(depth_128_empty_container.as_str())
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .expect_err("the empty terminal container opens the 128th container");
+assert_eq!(empty_error.json_diagnostic().unwrap().category(),
+    qubit_datatype::JsonConversionErrorCategory::Deserialize);
+
 let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
     serde_json::Value::Array(vec![value]));
 assert!(DataConverter::from(&materialized)
@@ -146,23 +153,25 @@ assert!(DataConverter::from(&materialized)
     .is_ok());
 ```
 
-The built-in `serde_json::Value` path in `structured.rs` delegates text
-materialization to `serde_json`, so duplicate object keys follow backend
-materialization behavior and the last value is retained. `StringMap` instead
-uses `StringMapVisitor` to check each key while reading and reject duplicates;
-this is only possible before materialization erases duplicate-key information.
-`Value` accepts arrays and objects with non-string values. `StringMap` requires
-an object with unique keys and string values. These shape and duplicate failures
-remain `InvalidValue` with a `Deserialize` JSON diagnostic.
+The built-in String-to-`serde_json::Value` text path uses a dedicated
+last-wins materializer. It preserves literal keys, including strings that look
+like backend protocol fields, and retains the final value for duplicate keys.
+This behavior does not define generic `AdmittedConversion::decode_json::<T>`,
+which remains typed Serde deserialization using `T`'s implementation.
+String-to-`StringMap` uses a separate `StringMapVisitor` that checks each key
+while reading and rejects duplicates before materialization erases duplicate
+key information. `Value` accepts arrays and objects with non-string values;
+`StringMap` requires an object with unique keys and string values. Shape and
+duplicate failures remain `InvalidValue` with a `Deserialize` JSON diagnostic.
 
 JSON decode failures retain only a datatype-owned category and optional line
 and column through `DataConversionError::json_diagnostic()`. This metadata
 never includes input values, keys, or backend error text. Coordinates refer to
-the decoder input (which may be normalized); syntax columns count Unicode
-characters, while target-deserialization columns count UTF-8 bytes. Missing
-coordinates remain `None`. Budget failures retain their existing
-`LimitExceeded` classification and do not carry a JSON diagnostic; the
-diagnostic does not alter legacy error equality or the error source chain.
+the decoder input (which may be normalized); `InvalidJson` and
+`NumberOutOfRange` columns count Unicode characters, while `Deserialize`
+columns count UTF-8 bytes. Missing coordinates remain `None`. `Serialization`
+errors and budget failures (`LimitExceeded`) do not carry a JSON diagnostic;
+the diagnostic does not alter legacy error equality or the error source chain.
 
 The raw `ScalarItems` iterator can continue after a rejected empty item and
 reports it at its original source index; it errors once when the retained-item

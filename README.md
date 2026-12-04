@@ -36,18 +36,19 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 | `duration` | Duration units, checked arithmetic, text codecs, formatting, and Serde adapters |
 | `converter` | Runtime scalar, string, Duration, map, and batch conversion; includes `duration` |
 | `time`, `big-integer`, `big-decimal`, `url` | Corresponding type mappings; combine with `converter` for conversion |
-| `json` | `serde_json::Value` and `StringMap` mappings; combine with `converter` for JSON text and structured conversions |
+| `json` | `serde_json::Value` mapping; combine with `converter` for JSON text and StringMap conversion paths |
 | `big-number` | Compatibility alias for `big-integer` and `big-decimal` |
 | `all` | `converter` and every rich-type feature |
 
 Rich-type features do not enable `converter` themselves.
 
 `HashMap<String, String>` always has the `StringMap` descriptor through
-`DataTypeOf`, even with default features. With `converter`, built-in identity
-conversion is available for same-type values. Combining `converter,json`
-enables String ↔ `StringMap`, `StringMap` → `serde_json::Value`, and JSON text →
-`serde_json::Value`; it also lets `StringMap` encode as JSON text. The
-StringMap-to-String encoder preflights `max_map_entries_limit()` before
+`DataTypeOf`, even with default features. The descriptor mapping is independent
+of `converter`; with `converter`, same-descriptor identity conversion is
+available. Combining `converter,json` enables String ↔ `StringMap`,
+`StringMap` → `serde_json::Value`, and JSON text → `serde_json::Value`; it also
+lets `StringMap` encode as JSON text. The StringMap-to-String encoder preflights
+`max_map_entries_limit()` before
 collecting or sorting entries, with `MapEntries` taking precedence over later
 serialization limits. JSON text materialized as `Value` preserves literal keys and
 keeps the last duplicate value; `StringMap` requires unique keys and string

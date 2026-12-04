@@ -17,9 +17,11 @@
 可使用 Duration 文本与 Serde 适配器；启用 `converter` 可进行运行时转换。`time`、
 `big-integer`、`big-decimal`、`url`、`json` 等富类型 feature 会增加相应映射，但只有与
 `converter` 一同启用时才参与转换。即使使用默认 feature，`HashMap<String, String>` 也始终由
-`DataTypeOf` 映射到 `StringMap` 描述符。JSON 数值 token 遵循严格范围：负整数必须落在 `i64` 范围内，
+`DataTypeOf` 映射到 `StringMap` 描述符，该描述符映射不依赖 `converter`；`converter` 提供同描述符身份转换，
+`converter,json` 则增加文本解析和格式化路径。JSON 数值 token 遵循严格范围：负整数必须落在 `i64` 范围内，
 非负整数必须落在 `u64` 范围内，小数或指数形式必须能表示为有限 `f64`。越界诊断类别为
-`NumberOutOfRange`，并保留解码器提供的位置。启用 `serde_json/arbitrary_precision` 后，已物化的
+`NumberOutOfRange`，并保留解码器提供的位置。`InvalidJson` 和 `NumberOutOfRange` 的列按 Unicode 字符计数，
+`Deserialize` 的列按 UTF-8 字节计数；JSON `Serialization` 及预算错误不附带诊断。启用 `serde_json/arbitrary_precision` 后，已物化的
 `1e400` 等 `Value` 可以保持身份转换，但文本解码和 JSON 编码仍会拒绝。
 
 ## 概念模型
@@ -298,7 +300,7 @@ fn main() -> Result<(), DataConversionError> {
 
 委托目标的 `DataType` 必须与这个 context 绑定的外层目标一致。描述符不同，框架会在调用被委托目标前返回 `Unsupported`；错误仍保留原始来源类型和外层目标类型。顶层条目及已成功扣除的输入字节继续计入会话；这次拒绝不会增加其他扣减，也不会退回此前用量。
 
-这会收紧此前可能成功的跨描述符自定义委托，调用结果可能改为 `Unsupported`。如果 newtype 只是给内置类型增加领域约束，应声明与被包装类型相同的 `DataType`，委托转换后再检查领域规则。若语义确实不同，可在自定义目标中通过 `source()` 检查并映射来源值；生成文本或结构化输出时使用现有预算辅助方法。不要另建会话来绕开累计限制。
+跨描述符委托会在运行被委托目标前返回 `Unsupported`。如果 newtype 只是给内置类型增加领域约束，应声明与被包装类型相同的 `DataType`，委托转换后再检查领域规则。若语义确实不同，可在自定义目标中通过 `source()` 检查并映射来源值；生成文本或结构化输出时使用现有预算辅助方法。不要另建会话来绕开累计限制。
 
 ### 比较不同数值表示
 
@@ -466,10 +468,10 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 serde_json = "1.0"
 ```
 
-内置 String 到 `Value` 的转换依次检查规范化文本字节数、按根计数的结构预算，再以单独的 127 层
-容器文本限额物化 last-wins JSON。结构深度把根标量或容器计为 1；文本限额只计算打开的数组和对象。
-泛型类型化解码和已物化的 `Value` 不使用这项内置文本限额。默认 `max_depth` 为 128，因此深度 129 会先因
-`StructuredDepth` 被拒绝；将结构上限调高后，文本解码器才会报告 `Deserialize`：
+内置 String 到 `Value` 的转换依次检查规范化文本字节数和按根计数的结构预算，再使用专用 last-wins
+物化器，最多打开 127 个容器。结构深度把根标量或容器计为 1。因此，127 个容器后接末端标量可在深度
+128 成功；同一深度下的末端空容器会尝试打开第 128 个容器并报告 `Deserialize`。默认 `max_depth` 为 128，
+末端为标量的深度 129 会先因 `StructuredDepth` 被拒绝；将结构上限调高后才会触发文本解码边界。泛型类型化解码和已物化的 `Value` 不使用这项内置文本限额：
 
 <!-- rust-example-test: structured-depth -->
 ```rust
@@ -499,6 +501,12 @@ let text_error = DataConverter::from(depth_129.as_str())
     .to_with::<serde_json::Value>(&policy, &extended)
     .expect_err("内置文本容器限额会拒绝深度 129");
 assert_eq!(text_error.json_diagnostic().unwrap().category(),
+    qubit_datatype::JsonConversionErrorCategory::Deserialize);
+let depth_128_empty_container = format!("{}[]{}", "[".repeat(127), "]".repeat(127));
+let empty_error = DataConverter::from(depth_128_empty_container.as_str())
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .expect_err("末端空容器尝试打开第 128 个容器");
+assert_eq!(empty_error.json_diagnostic().unwrap().category(),
     qubit_datatype::JsonConversionErrorCategory::Deserialize);
 let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
     serde_json::Value::Array(vec![value]));
@@ -545,16 +553,17 @@ fn main() {
 被拒绝；数组或对象的子项上限为零时，只有空容器可以通过。
 
 内置 String 到 `Value` 的文本路径先检查规范化文本字节数，再执行按根计数的结构准入，最后在
-last-wins 物化时限制为最多 127 个嵌套容器。结构深度把根值计为 1；数组和对象的文本容器限额不计末端标量。
-因此，默认深度上限 128 会先拦截深度 129；若将结构上限提高到 150，深度 129 的内置文本会得到
-`Deserialize`，但已物化的深度 129 值仍可通过结构准入。深度 151 则会被 150 的结构限额拒绝。
-自定义目标的 `AdmittedConversion::decode_json` 使用其传入字节，并经过结构准入后调用 Serde 解码。
+last-wins 专用物化器最多打开 127 个容器。结构深度把根值计为 1。因此，127 个容器后接末端标量可在深度
+128 成功；同一深度下的末端空容器会尝试打开第 128 个容器并报告 `Deserialize`。默认结构限额会先拒绝深度 129；
+若将结构上限提高到 150，深度 129 的文本会到达解码器边界，但已物化的深度 129 值仍可通过结构准入。深度 151
+则会被 150 的结构限额拒绝。泛型类型化解码和自定义目标的 `AdmittedConversion::decode_json` 使用请求的 Serde 类型，
+不受此内置物化器限额影响；自定义 helper 在结构准入后解码传入字节。
 
-JSON 文本转换为 `serde_json::Value` 时，由 `structured.rs` 委托 `serde_json` 解码；因此重复键
-遵循该后端的物化行为，例如 `{"a":"first","a":"last"}` 会保留最后一个值。`StringMap` 使用独立的
-`StringMapVisitor`，读取对象时逐个检查键并拒绝重复项。此检查必须发生在 JSON 物化丢失重复键信息之前。
-`Value` 接受数组及含非字符串值的对象；`StringMap` 仅接受键唯一且值为字符串的对象。形状错误和重复键
-错误均为 `InvalidValue`，并带有 `Deserialize` JSON 诊断。
+内置 JSON 文本到 `serde_json::Value` 使用专用 last-wins 物化器，保留字面键（包括看起来像后端协议字段的名称），
+并保留重复键的最后一个值。这与泛型 `AdmittedConversion::decode_json::<T>` 不同，后者仍使用 `T` 的实现进行类型化
+Serde 反序列化。String 到 `StringMap` 使用独立的 `StringMapVisitor`，读取对象时逐个检查键，并在物化抹去重复键信息前拒绝重复项。
+`Value` 接受数组及含非字符串值的对象；`StringMap` 仅接受键唯一且值为字符串的对象。形状错误和重复键错误均为
+`InvalidValue`，并带有 `Deserialize` JSON 诊断。
 
 `max_text_bytes` 限制受支持文本转换路径中的规范化来源文本，不是已物化 JSON 值的单字符串
 限额。可复用的 `value()` 模板也携带相同最大值的字符串字节限额，直接应用该模板的使用者会
@@ -572,7 +581,8 @@ JSON 文本转换为 `serde_json::Value` 时，由 `structured.rs` 委托 `serde
 
 超出严格 `serde_json::Number` 数值域的 token（包括越界整数或 `1e400`）会产生不包含输入值的
 `NumberOutOfRange` 诊断。语法错误仍为 `InvalidJson`；资源错误仍为不带 JSON 诊断的 `LimitExceeded`。
-若行列可用则会保留，但不会暴露输入值、键或后端错误文本。
+若行列可用则会保留，但不会暴露输入值、键或后端错误文本。`InvalidJson` 和 `NumberOutOfRange` 的列按 Unicode
+字符计数，`Deserialize` 的列按 UTF-8 字节计数。JSON `Serialization` 失败和预算错误不附带诊断。
 
 当前值的解码计费采用事务处理：在两节点限额下解码 `[0,1]` 失败会回滚本次暂存节点，因此后续解码仍有额度。
 成功解码 `[0]` 会提交两个节点；如果自定义目标随后失败，这些扣减仍保留。两种结果都会保留顶层条目和来源字节扣减。
@@ -685,7 +695,7 @@ assert_eq!(diagnostic.line(), Some(2));
 assert_eq!(diagnostic.column(), Some(1));
 ```
 
-行号从 1 开始。位置对应实际交给解码器的文本；该文本可能已经过规范化。`InvalidJson` 的列按
+行号从 1 开始。位置对应实际交给解码器的文本；该文本可能已经过规范化。`InvalidJson` 和 `NumberOutOfRange` 的列按
 Unicode 字符计数，`Deserialize` 的列按 UTF-8 字节计数。并非每种错误类别或每个调用入口都会提供
 行列；解码器未提供的位置由相应访问器返回 `None`。诊断不会保存输入值、对象键或后端错误消息。
 预算耗尽仍返回 `LimitExceeded`，且不附带 JSON 诊断。附加诊断不会改变 `DataConversionError` 的

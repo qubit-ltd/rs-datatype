@@ -32,14 +32,14 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 | `duration` | Duration 单位、带检查的运算、文本编解码、格式化和 Serde 适配器 |
 | `converter` | 运行时标量、字符串、Duration、映射和批量转换；包含 `duration` |
 | `time`、`big-integer`、`big-decimal`、`url` | 对应富类型的映射；需要转换时与 `converter` 组合启用 |
-| `json` | `serde_json::Value` 与 `StringMap` 映射；启用 `converter` 后可进行 JSON 文本和结构化转换 |
+| `json` | `serde_json::Value` 映射；与 `converter` 组合后可进行 JSON 文本和 `StringMap` 转换 |
 | `big-number` | `big-integer` 与 `big-decimal` 的兼容别名 |
 | `all` | `converter` 与全部富类型 feature |
 
 富类型 feature 本身不会启用 `converter`。
 
 即使使用默认 feature，`HashMap<String, String>` 也始终通过 `DataTypeOf` 映射到
-`StringMap` 描述符。启用 `converter` 后，可使用内置的同类型身份转换；组合启用
+`StringMap` 描述符，该描述符映射不依赖 `converter`。启用 `converter` 后，可使用内置的同描述符身份转换；组合启用
 `converter,json` 后，才提供 String ↔ `StringMap`、`StringMap` → `serde_json::Value`，以及
 JSON 文本 → `serde_json::Value` 的路径，也可把 `StringMap` 编码为 JSON 文本。编码器会先按条目数
 预检 `max_map_entries_limit()`；若该限额与后续序列化限额都不满足，会优先报告 `MapEntries`。JSON 文本物化为 `Value` 时保留键的原样拼写，重复键保留最后一个值；

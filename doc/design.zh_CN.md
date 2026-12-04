@@ -61,7 +61,7 @@ StringMap 的结构准入也会先检查根对象，再检查条目。它先按�
 
 解码失败时，仅回滚本次解码暂存的结构与载荷；已扣除的顶层条目和来源字节仍保留。解码成功后，结构与载荷费用即已提交，即使自定义目标随后返回错误也不会撤销。
 
-内置 String 到 `Value` 的转换会依次检查规范化文本字节数、按根计数的结构预算，再以单独的文本容器限额物化 last-wins JSON。结构深度把根标量或容器计为 1；文本限额计算嵌套数组和对象，最多 127 层。泛型 `AdmittedConversion::decode_json::<T>` 和已物化 `Value` 路径不受这项内置文本容器限制。针对锁定的 `serde_json`，深度 128 可以成功；深度 129 会先被默认结构上限 128 拒绝。提高结构上限后，才会触发文本解码器的 `Deserialize` 边界。下面的标记示例会实际断言这两种边界：
+内置 String 到 `Value` 的转换依次检查规范化文本字节数、按根计数的结构预算，再使用专用 last-wins 物化器；该物化器最多打开 127 个容器。结构深度把根标量或容器计为 1。因此，127 个嵌套容器后接末端标量可在深度 128 成功；同一结构深度下若末端为空容器，则会尝试打开第 128 个容器并触发文本解码器的 `Deserialize` 边界。末端为标量的深度 129 会先被默认结构上限 128 拒绝；提高该上限后才会触发文本边界。泛型 `AdmittedConversion::decode_json::<T>` 和已物化 `Value` 路径不受此内置容器限制。下面的标记示例会实际断言这些边界：
 
 <!-- rust-example-test: structured-depth -->
 ```rust
@@ -94,6 +94,13 @@ let text_error = DataConverter::from(depth_129.as_str())
     .expect_err("内置文本容器限额会拒绝深度 129");
 assert_eq!(text_error.json_diagnostic().unwrap().category(),
     qubit_datatype::JsonConversionErrorCategory::Deserialize);
+let depth_128_empty_container = format!("{}[]{}", "[".repeat(127), "]".repeat(127));
+let empty_error = DataConverter::from(depth_128_empty_container.as_str())
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .expect_err("末端空容器尝试打开第 128 个容器");
+assert_eq!(empty_error.json_diagnostic().unwrap().category(),
+    qubit_datatype::JsonConversionErrorCategory::Deserialize);
+
 let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
     serde_json::Value::Array(vec![value]));
 assert!(DataConverter::from(&materialized)
@@ -101,16 +108,16 @@ assert!(DataConverter::from(&materialized)
     .is_ok());
 ```
 
-`structured.rs` 中内置的 `serde_json::Value` 路径将文本物化委托给 `serde_json`，因此重复对象键
-遵循后端物化行为，并保留最后一个值。`StringMap` 则使用 `StringMapVisitor` 在读取时逐个检查键并拒绝
-重复项；只有在物化丢失重复键信息之前才能完成此检查。`Value` 接受数组及含非字符串值的对象；
-`StringMap` 要求对象的键唯一且值为字符串。这些形状和重复键错误仍分类为 `InvalidValue`，并带有
-`Deserialize` JSON 诊断。
+内置 String 到 `serde_json::Value` 的文本路径使用专用 last-wins 物化器：它保留字面键，包括看起来像后端
+协议字段的字符串，并保留重复键的最后一个值。这不改变泛型 `AdmittedConversion::decode_json::<T>`，后者仍使用
+`T` 的实现进行类型化 Serde 反序列化。String 到 `StringMap` 则使用独立的 `StringMapVisitor`，读取时逐个检查键，
+并在物化抹去重复键信息前拒绝重复项。`Value` 接受数组及含非字符串值的对象；`StringMap` 要求对象的键唯一且值为字符串。
+形状和重复键错误仍分类为 `InvalidValue`，并带有 `Deserialize` JSON 诊断。
 
 JSON 解码失败时，`DataConversionError::json_diagnostic()` 只保留本 crate 定义的错误类别及可选行列，
-不包含输入值、对象键或后端错误文本。位置对应交给解码器的文本（可能已规范化）；语法错误的列按
-Unicode 字符计数，目标反序列化错误的列按 UTF-8 字节计数。缺失的位置保持为 `None`。预算错误仍
-保持 `LimitExceeded` 分类且不附带 JSON 诊断；诊断也不改变既有错误相等性或错误来源链。
+不包含输入值、对象键或后端错误文本。位置对应交给解码器的文本（可能已规范化）；`InvalidJson` 和
+`NumberOutOfRange` 的列按 Unicode 字符计数，`Deserialize` 的列按 UTF-8 字节计数。缺失的位置保持为 `None`。
+`Serialization` 错误和预算错误（`LimitExceeded`）不附带 JSON 诊断；诊断也不改变既有错误相等性或错误来源链。
 
 原始 `ScalarItems` 迭代器在拒绝空条目后仍可继续，并按原始来源索引报告错误；超过保留条目数时只
 报错一次，随后耗尽。`AdmittedScalarSource` 则在拆分或条目准入错误（包括拒绝空条目）后耗尽。
