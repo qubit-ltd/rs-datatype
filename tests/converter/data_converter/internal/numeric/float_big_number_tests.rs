@@ -160,6 +160,19 @@ fn test_decimal_f64_nearest_even_boundaries() {
     }
 }
 
+/// Verifies lossy BigDecimal conversion rounds the exact positive-scale
+/// one-plus-ULP value to its corresponding binary64 bit pattern.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_decimal_f64_lossy_positive_scale_one_plus_ulp() {
+    let value = BigDecimal::from_str("1.0000000000000002220446049250313080847263336181640625")
+        .expect("exact one-plus-ULP decimal");
+    let converted = DataConverter::from(&value)
+        .to_with::<f64>(&ConversionPolicy::lossy(), ConversionLimits::default_ref())
+        .expect("finite lossy conversion");
+    assert_eq!(converted.to_bits(), 0x3ff0_0000_0000_0001);
+}
+
 /// Checks BigDecimal exactness, range errors, contexts, and owned conversion.
 #[cfg(feature = "big-decimal")]
 #[test]

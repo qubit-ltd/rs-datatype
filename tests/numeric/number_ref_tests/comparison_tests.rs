@@ -7,11 +7,13 @@
 // =============================================================================
 
 use std::cmp::Ordering;
-#[cfg(all(feature = "big-integer", feature = "big-decimal"))]
+#[cfg(feature = "big-decimal")]
 use std::str::FromStr;
 
 #[cfg(feature = "big-decimal")]
 use bigdecimal::BigDecimal;
+#[cfg(feature = "big-decimal")]
+use bigdecimal::FromPrimitive;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 use num_bigint::BigInt;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
@@ -453,6 +455,116 @@ fn test_number_ref_approximate_decimal_projection_edge_cases() {
         NumberRef::from(&distinguishable).compare(rounded, NumericComparisonPolicy::Approximate),
         Some(Ordering::Equal)
     );
+}
+
+/// Checks correctly rounded positive-scale decimal projection at f64 ties.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_decimal_projection_midpoints_and_neighbors() {
+    let epsilon = BigDecimal::from_str("1e-100").expect("valid epsilon");
+    for (lower_bits, upper_bits) in [
+        (0x3ff0_0000_0000_0000_u64, 0x3ff0_0000_0000_0001_u64),
+        (0x3ff0_0000_0000_0001_u64, 0x3ff0_0000_0000_0002_u64),
+    ] {
+        let lower = BigDecimal::from_f64(f64::from_bits(lower_bits)).expect("finite lower");
+        let upper = BigDecimal::from_f64(f64::from_bits(upper_bits)).expect("finite upper");
+        let midpoint = (&lower + &upper) * BigDecimal::new(5.into(), 1);
+        let tie_bits = if lower_bits & 1 == 0 { lower_bits } else { upper_bits };
+        for (value, rounded_bits) in [
+            (&midpoint - &epsilon, lower_bits),
+            (midpoint.clone(), tie_bits),
+            (&midpoint + &epsilon, upper_bits),
+        ] {
+            let negative = -value.clone();
+            for (value, expected_bits) in [
+                (&value, rounded_bits),
+                (&negative, rounded_bits | 0x8000_0000_0000_0000),
+            ] {
+                let decimal = NumberRef::from(value);
+                let expected = NumberRef::from(f64::from_bits(expected_bits));
+                assert_eq!(
+                    decimal.compare(expected, NumericComparisonPolicy::Approximate),
+                    Some(Ordering::Equal)
+                );
+                assert_eq!(
+                    expected.compare(decimal, NumericComparisonPolicy::Approximate),
+                    Some(Ordering::Equal)
+                );
+            }
+        }
+    }
+}
+
+/// Covers the one-ULP projection counterexample, equivalent decimal scales,
+/// and underflow at subnormal and extreme scale boundaries.
+#[cfg(feature = "big-decimal")]
+#[test]
+fn test_number_ref_approximate_decimal_projection_ulp_and_underflow() {
+    let one_plus_ulp =
+        BigDecimal::from_str("1.0000000000000002220446049250313080847263336181640625")
+            .expect("exact one-plus-ULP decimal");
+    let expected = NumberRef::from(f64::from_bits(0x3ff0_0000_0000_0001));
+    let one_plus_ulp = NumberRef::from(&one_plus_ulp);
+    assert_eq!(
+        one_plus_ulp.compare(expected, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(
+        expected.compare(one_plus_ulp, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+
+    let n = (BigInt::from(1_u8) << 200_usize)
+        + (BigInt::from(1_u8) << 147_usize)
+        + BigInt::from(1_u8);
+    let integer_scale = BigDecimal::new(n.clone(), 0);
+    let positive_scale = BigDecimal::new(10 * n, 1);
+    assert_eq!(integer_scale, positive_scale);
+    let rounded = NumberRef::from(f64::from_bits(2.0_f64.powi(200).to_bits() + 1));
+    assert_eq!(
+        NumberRef::from(&integer_scale).compare(rounded, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(
+        NumberRef::from(&positive_scale).compare(rounded, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+
+    let epsilon = BigDecimal::from_str("1e-400").expect("valid tiny epsilon");
+    let smallest_subnormal = BigDecimal::from_f64(f64::from_bits(1)).expect("finite subnormal");
+    let zero_subnormal_midpoint = &smallest_subnormal * BigDecimal::new(5.into(), 1);
+    for (decimal, expected_bits) in [
+        (&zero_subnormal_midpoint - &epsilon, 0_u64),
+        (zero_subnormal_midpoint.clone(), 0_u64),
+        (&zero_subnormal_midpoint + &epsilon, 1_u64),
+    ] {
+        let decimal = NumberRef::from(&decimal);
+        let expected = NumberRef::from(f64::from_bits(expected_bits));
+        assert_eq!(
+            decimal.compare(expected, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            expected.compare(decimal, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal)
+        );
+    }
+
+    let zero = NumberRef::from(0.0_f64);
+    for scale in [2_147_483_647_i64, 2_147_483_648, 2_147_483_649, i64::MAX] {
+        let tiny = BigDecimal::new(BigInt::from(1_u8), scale);
+        let tiny = NumberRef::from(&tiny);
+        assert_eq!(
+            tiny.compare(zero, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal),
+            "scale={scale}"
+        );
+        assert_eq!(
+            zero.compare(tiny, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal),
+            "scale={scale}"
+        );
+    }
 }
 
 /// Confirms default conversion accepts the scientific forms used by the
