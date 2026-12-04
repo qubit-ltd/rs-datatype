@@ -291,7 +291,7 @@ impl BuiltinDataConversionTarget for Value {
             DataConverter::String(value) => {
                 let value = normalize(value, policy, DataType::Json)?;
                 check_structured_text_limit(value, source.data_type(), DataType::Json, limits.structured())?;
-                let decoded: Value = context.decode_json(value.as_bytes())?;
+                let decoded = context.decode_json_value(value.as_bytes())?;
                 Ok(decoded)
             }
             DataConverter::StringMap(value) => Ok(string_map_to_json(value)),

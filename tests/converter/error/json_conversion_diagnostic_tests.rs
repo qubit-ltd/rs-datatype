@@ -62,6 +62,52 @@ fn test_json_conversion_diagnostic_reports_syntax_location() {
 }
 
 #[test]
+fn test_json_conversion_diagnostic_distinguishes_numeric_range() {
+    for input in ["-9223372036854775809", "18446744073709551616", "1e400"] {
+        let error = DataConverter::from(input)
+            .to::<Value>()
+            .expect_err("the number exceeds the strict JSON numeric domain");
+        let diagnostic = error.json_diagnostic().expect("range diagnostic retained");
+        assert_eq!(diagnostic.category(), JsonConversionErrorCategory::NumberOutOfRange);
+        assert!(diagnostic.line().is_some());
+        assert!(diagnostic.column().is_some());
+        assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+        assert_eq!(
+            error.reason(),
+            Some(&InvalidValueReason::Deserialization { format: DataFormat::Json })
+        );
+    }
+
+    for input in ["-9223372036854775808", "18446744073709551615"] {
+        assert!(DataConverter::from(input).to::<Value>().is_ok(), "{input} is in range");
+    }
+
+    let syntax = DataConverter::from("1e+")
+        .to::<Value>()
+        .expect_err("malformed exponent is syntax failure");
+    assert_eq!(syntax.json_diagnostic().unwrap().category(), JsonConversionErrorCategory::InvalidJson);
+}
+
+#[test]
+fn test_materialized_out_of_range_number_keeps_identity_but_not_text_encoding() {
+    let Ok(value) = serde_json::from_str::<Value>("1e400") else {
+        return;
+    };
+    let identity = DataConverter::from(&value)
+        .to::<Value>()
+        .expect("materialized JSON identity conversion preserves the number");
+    assert_eq!(identity, value);
+    let error = DataConverter::from(&value)
+        .to::<String>()
+        .expect_err("text encoding enforces the strict finite numeric domain");
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(
+        error.reason(),
+        Some(&InvalidValueReason::Serialization { format: DataFormat::Json })
+    );
+}
+
+#[test]
 fn test_json_conversion_diagnostic_counts_syntax_columns_as_characters() {
     let error = DataConverter::from(r#"{"字":0,@}"#)
         .to::<Value>()

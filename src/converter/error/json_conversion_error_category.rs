@@ -63,6 +63,8 @@ pub enum JsonConversionErrorCategory {
     InvalidUtf8,
     /// The JSON syntax was invalid.
     InvalidJson,
+    /// A JSON number is outside the supported numeric domain.
+    NumberOutOfRange,
     /// The JSON value had an unexpected top-level shape.
     UnexpectedTopLevel,
     /// The JSON value could not be materialized as the requested target.

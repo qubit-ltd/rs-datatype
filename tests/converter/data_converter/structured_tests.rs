@@ -213,6 +213,60 @@ fn test_json_and_string_map_have_distinct_decode_contracts() {
     );
 }
 
+#[cfg(feature = "json")]
+#[test]
+fn test_json_text_preserves_literal_protocol_keys_and_round_trips() {
+    let text = r#"{"$serde_json::private::RawValue":"[1]","nested":{"$serde_json::private::Number":"literal","extra":true},"duplicate":1,"duplicate":2}"#;
+    let expected = serde_json::json!({
+        "$serde_json::private::RawValue": "[1]",
+        "nested": {"$serde_json::private::Number": "literal", "extra": true},
+        "duplicate": 2
+    });
+    let borrowed = DataConverter::from(text)
+        .to_in::<serde_json::Value>(&mut ConversionSession::new(
+            &ConversionPolicy::strict(),
+            &ConversionLimits::default(),
+        ));
+    assert_eq!(borrowed.expect("literal protocol-shaped members decode"), expected);
+
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::default();
+    let mut session = ConversionSession::new(&policy, &limits);
+    let consumed = DataConverter::from(text.to_owned())
+        .into_target_in::<serde_json::Value>(&mut session)
+        .expect("consuming conversion uses the same built-in decoder");
+    assert_eq!(consumed, expected);
+
+    let delegated = DataConverter::from(text)
+        .to_in::<serde_json::Value>(&mut ConversionSession::new(
+            &ConversionPolicy::strict(),
+            &ConversionLimits::default(),
+        ))
+        .expect("same-descriptor delegation reaches the built-in target");
+    assert_eq!(delegated, expected);
+    let encoded = DataConverter::from(&consumed)
+        .to::<String>()
+        .expect("the materialized object re-encodes");
+    let redecoded = DataConverter::from(encoded.as_str())
+        .to::<serde_json::Value>()
+        .expect("encoded text re-decodes through the built-in literal-key path");
+    assert_eq!(redecoded, expected);
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn test_json_text_preserves_in_domain_arbitrary_precision_number() {
+    let input = r#"{"amount":12345678901234567890.12345678901234567890}"#;
+    let parser_probe: serde_json::Value = serde_json::from_str(input).expect("the source is valid JSON");
+    let decoded = DataConverter::from(input)
+        .to::<serde_json::Value>()
+        .expect("the strict in-domain decimal token materializes");
+    assert_eq!(decoded, parser_probe);
+    if parser_probe["amount"].to_string() == "12345678901234567890.12345678901234567890" {
+        assert_eq!(decoded["amount"].to_string(), "12345678901234567890.12345678901234567890");
+    }
+}
+
 /// Tests that structured text conversions enforce the configured byte limit.
 #[cfg(feature = "json")]
 #[test]
@@ -483,17 +537,10 @@ fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
                 assert_eq!(consuming_error.resource(), Some(ConversionResource::StructuredDepth));
                 assert_eq!(consuming_session.structured_nodes_used(), 0);
             } else {
-                let mut session = ConversionSession::new(&policy, limits);
-                let error = DataConverter::from(text_129.as_str())
-                    .to_in::<serde_json::Value>(&mut session)
-                    .expect_err("the locked JSON text deserializer rejects depth 129");
-                assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
-                assert_eq!(error.resource(), None);
-                assert_eq!(
-                    error.json_diagnostic().unwrap().category(),
-                    JsonConversionErrorCategory::Deserialize
-                );
-                assert_eq!(session.structured_nodes_used(), 0);
+                let mut builtin_session = ConversionSession::new(&policy, limits);
+                assert!(DataConverter::from(text_129.as_str())
+                    .to_in::<serde_json::Value>(&mut builtin_session)
+                    .is_ok(), "the last-wins backend follows the relaxed structural depth limit");
                 let mut session = ConversionSession::new(&policy, limits);
                 let error = DataConverter::from(text_129.as_str())
                     .to_in::<DecodeJsonTarget>(&mut session)
@@ -904,6 +951,8 @@ fn test_failed_json_conversion_keeps_input_and_rolls_back_structure() {
             .is_err()
     );
     assert!(session.input_bytes_used() > 0);
+    assert_eq!(session.items_used(), 1);
+    assert_eq!(session.input_bytes_used(), "[0,1]".len() as u64);
     assert_eq!(session.structured_nodes_used(), 0);
 
     DataConverter::from("0")

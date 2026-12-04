@@ -24,6 +24,8 @@ use qubit_budget::json::JsonValueTransaction;
 #[cfg(feature = "json")]
 use qubit_json::decode::JsonDecoder;
 #[cfg(feature = "json")]
+use qubit_json::value::SafeJsonValue;
+#[cfg(feature = "json")]
 use qubit_json::encode::JsonEncoder;
 #[cfg(feature = "json")]
 use qubit_json::value::traverse::JsonTreeReader;
@@ -402,6 +404,21 @@ impl<'a> ConversionSession<'a> {
         let decode = JsonDecodeSession::borrowing_value(self.budget.structured_mut());
         JsonDecoder::new(decode)
             .decode_utf8(input)
+            .map_err(|error| map_json_decode_error(from, to, error))
+    }
+
+    /// Decodes a JSON value with literal keys and last-value-wins duplicates.
+    #[cfg(feature = "json")]
+    pub(crate) fn decode_json_value(
+        &mut self,
+        from: DataType,
+        to: DataType,
+        input: &[u8],
+    ) -> Result<Value, DataConversionError> {
+        let decode = JsonDecodeSession::borrowing_value(self.budget.structured_mut());
+        JsonDecoder::new(decode)
+            .decode_value_last_wins_utf8(input)
+            .map(SafeJsonValue::into_value)
             .map_err(|error| map_json_decode_error(from, to, error))
     }
 

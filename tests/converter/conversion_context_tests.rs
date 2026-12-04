@@ -78,6 +78,26 @@ impl DataConversionTarget for JsonValueDelegation {
     }
 }
 
+/// Delegates through the built-in JSON value decoder, then rejects the target.
+#[cfg(feature = "json")]
+#[derive(Debug)]
+struct JsonValueDecodeFailure;
+
+#[cfg(feature = "json")]
+impl DataTypeOf for JsonValueDecodeFailure {
+    const DATA_TYPE: DataType = DataType::Json;
+}
+
+#[cfg(feature = "json")]
+impl DataConversionTarget for JsonValueDecodeFailure {
+    fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError> {
+        let from = input.from_type();
+        let to = input.to_type();
+        let _decoded = input.convert::<Value>()?;
+        Err(DataConversionError::invalid(from, to, InvalidValueReason::OutOfRange))
+    }
+}
+
 /// A StringMap target that delegates to its matching JSON descriptor.
 #[cfg(feature = "json")]
 #[derive(Debug, PartialEq)]
@@ -463,6 +483,43 @@ fn test_text_json_value_delegation_charges_actual_decode() {
         assert_eq!(session.structured_nodes_used(), 2);
         assert_eq!(session.structured_payload_bytes_used(), 1);
     }
+}
+
+/// Literal protocol-shaped keys use the same-descriptor built-in delegation.
+#[cfg(feature = "json")]
+#[test]
+fn test_text_json_literal_keys_survive_same_descriptor_value_delegation() {
+    let text = r#"{"$serde_json::private::RawValue":"[1]","nested":{"$serde_json::private::Number":"literal"}}"#;
+    let expected = serde_json::json!({
+        "$serde_json::private::RawValue": "[1]",
+        "nested": {"$serde_json::private::Number": "literal"}
+    });
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::default();
+    let mut session = ConversionSession::new(&policy, &limits);
+    let result = DataConverter::from(text)
+        .to_in::<JsonValueDelegation>(&mut session)
+        .expect("same-descriptor delegation reaches built-in Value decoding");
+    assert_eq!(result, JsonValueDelegation(expected));
+    assert_eq!(session.structured_nodes_used(), 4);
+    assert_eq!(session.structured_payload_bytes_used(), 74);
+}
+
+/// A successful built-in decode remains charged when its delegating target fails.
+#[cfg(feature = "json")]
+#[test]
+fn test_successful_builtin_json_decode_keeps_charges_after_target_failure() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::default();
+    let mut session = ConversionSession::new(&policy, &limits);
+    let error = DataConverter::from("[0]")
+        .to_in::<JsonValueDecodeFailure>(&mut session)
+        .expect_err("the custom target fails after the built-in Value decode");
+    assert_eq!(error.reason(), Some(&InvalidValueReason::OutOfRange));
+    assert_eq!(session.items_used(), 1);
+    assert_eq!(session.input_bytes_used(), 3);
+    assert_eq!(session.structured_nodes_used(), 2);
+    assert_eq!(session.structured_payload_bytes_used(), 1);
 }
 
 /// JSON helpers charge their own stages and retain successful charges on error.

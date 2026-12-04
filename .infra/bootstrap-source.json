@@ -6,6 +6,10 @@
     "rs-infra-tools": "sha256:b52fdcc1a8382533f3f5f56d0f458fca1e30baa853f6acb394d913ec32972166"
   },
   "files": {
+    ".infra/ci/local-path-dependencies.tsv": {
+      "executable": false,
+      "sha256": "e44f7ec8da0a2c2221cf9e2ddc7b95fa60b81319b7f9e62c8c25afeb18dfee9e"
+    },
     ".infra/bin/align-ci.sh": {
       "executable": true,
       "sha256": "591c4848115d8d51f5fe52b5ec3f2f822f0b2024bd3c3250df8ba928120822af"

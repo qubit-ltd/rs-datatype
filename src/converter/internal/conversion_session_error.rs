@@ -13,6 +13,8 @@ use qubit_json::decode::JsonDecodeError;
 #[cfg(feature = "json")]
 use qubit_json::decode::JsonDecodeErrorKind;
 #[cfg(feature = "json")]
+use qubit_json::decode::JsonSyntaxErrorReason;
+#[cfg(feature = "json")]
 use qubit_json::encode::JsonEncodeError;
 
 use super::super::conversion_resource::ConversionResource;
@@ -98,6 +100,16 @@ pub(in crate::converter) fn map_json_decode_error(
 /// `None` means the failure is a budget error represented separately.
 #[cfg(feature = "json")]
 fn json_decode_diagnostic(error: &JsonDecodeError<ConversionResource, u64>) -> Option<JsonConversionDiagnostic> {
+    if matches!(
+        error.syntax_error().map(|syntax| syntax.reason()),
+        Some(JsonSyntaxErrorReason::IntegerOutOfRange | JsonSyntaxErrorReason::FloatOutOfRange)
+    ) {
+        return Some(JsonConversionDiagnostic::new(
+            JsonConversionErrorCategory::NumberOutOfRange,
+            error.line(),
+            error.column(),
+        ));
+    }
     let category = match error.kind() {
         JsonDecodeErrorKind::Read => JsonConversionErrorCategory::Read,
         JsonDecodeErrorKind::EmptyInput => JsonConversionErrorCategory::EmptyInput,

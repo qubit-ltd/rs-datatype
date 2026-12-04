@@ -115,6 +115,13 @@ impl<'session, 'policy> ConversionContext<'session, 'policy> {
         self.session.decode_json(self.from, self.to, input)
     }
 
+    /// Decodes a JSON value with literal keys and last-value-wins duplicates.
+    #[cfg(feature = "json")]
+    #[inline]
+    pub(crate) fn decode_json_value(&mut self, input: &[u8]) -> Result<Value, DataConversionError> {
+        self.session.decode_json_value(self.from, self.to, input)
+    }
+
     /// Decodes JSON through a seed while charging this conversion's budget.
     ///
     /// # Errors
