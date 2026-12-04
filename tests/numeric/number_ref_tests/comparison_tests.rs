@@ -21,7 +21,7 @@ use proptest::prop_assert_eq;
 use proptest::prop_assert_ne;
 use proptest::proptest;
 use proptest::test_runner::Config as ProptestConfig;
-#[cfg(feature = "converter")]
+#[cfg(all(feature = "converter", feature = "big-decimal"))]
 use qubit_datatype::DataConverter;
 use qubit_datatype::NumberRef;
 use qubit_datatype::NumericComparisonPolicy;
@@ -407,28 +407,54 @@ fn test_number_ref_approximate_decimal_positive_scale_overflow_bound() {
     }
 }
 
-/// Checks decimal underflow, non-finite operands, and lossy successful projection.
+/// Checks decimal underflow, non-finite operands, and lossy successful
+/// projection.
 #[cfg(feature = "big-decimal")]
 #[test]
 fn test_number_ref_approximate_decimal_projection_edge_cases() {
     let underflow = BigDecimal::new(BigInt::from(1_u8), 324);
     let tiny = NumberRef::from(&underflow);
     let zero = NumberRef::from(0.0_f64);
-    assert_eq!(tiny.compare(zero, NumericComparisonPolicy::Exact), Some(Ordering::Greater));
-    assert_eq!(tiny.compare(zero, NumericComparisonPolicy::Approximate), Some(Ordering::Equal));
-    assert_eq!(zero.compare(tiny, NumericComparisonPolicy::Approximate), Some(Ordering::Equal));
-    assert_eq!(tiny.compare(NumberRef::from(f64::INFINITY), NumericComparisonPolicy::Approximate), Some(Ordering::Less));
-    assert_eq!(tiny.compare(NumberRef::from(f64::NEG_INFINITY), NumericComparisonPolicy::Approximate), Some(Ordering::Greater));
-    assert_eq!(tiny.compare(NumberRef::from(f64::NAN), NumericComparisonPolicy::Approximate), None);
+    assert_eq!(
+        tiny.compare(zero, NumericComparisonPolicy::Exact),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        tiny.compare(zero, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(
+        zero.compare(tiny, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(
+        tiny.compare(NumberRef::from(f64::INFINITY), NumericComparisonPolicy::Approximate),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        tiny.compare(NumberRef::from(f64::NEG_INFINITY), NumericComparisonPolicy::Approximate),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        tiny.compare(NumberRef::from(f64::NAN), NumericComparisonPolicy::Approximate),
+        None
+    );
 
     let coefficient = (BigInt::from(1_u8) << 53_usize) + BigInt::from(1_u8);
     let distinguishable = BigDecimal::new(coefficient, 0);
     let rounded = NumberRef::from((1_u64 << 53) as f64);
-    assert_eq!(NumberRef::from(&distinguishable).compare(rounded, NumericComparisonPolicy::Exact), Some(Ordering::Greater));
-    assert_eq!(NumberRef::from(&distinguishable).compare(rounded, NumericComparisonPolicy::Approximate), Some(Ordering::Equal));
+    assert_eq!(
+        NumberRef::from(&distinguishable).compare(rounded, NumericComparisonPolicy::Exact),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        NumberRef::from(&distinguishable).compare(rounded, NumericComparisonPolicy::Approximate),
+        Some(Ordering::Equal)
+    );
 }
 
-/// Confirms default conversion accepts the scientific forms used by the overflow samples.
+/// Confirms default conversion accepts the scientific forms used by the
+/// overflow samples.
 #[cfg(all(feature = "converter", feature = "big-decimal"))]
 #[test]
 fn test_number_ref_overflow_decimal_scientific_text_is_convertible() {

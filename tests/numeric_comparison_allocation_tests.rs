@@ -455,13 +455,15 @@ fn test_big_decimal_approximate_large_positive_scale_overflow_avoids_projection_
             (zero, decimal_ref, Ordering::Less),
         ] {
             let (actual, allocations, large_allocations, total_bytes) = count_allocation_details(|| {
-                std::hint::black_box(left)
-                    .compare(std::hint::black_box(right), NumericComparisonPolicy::Approximate)
+                std::hint::black_box(left).compare(std::hint::black_box(right), NumericComparisonPolicy::Approximate)
             });
-            let (exact, exact_allocations, exact_large_allocations, exact_total_bytes) = count_allocation_details(|| {
-                std::hint::black_box(left).compare(std::hint::black_box(right), NumericComparisonPolicy::Exact)
-            });
-            eprintln!("bits={bits}, scale={scale}: approximate {allocations} allocation(s)/{total_bytes} byte(s); exact {exact_allocations} allocation(s)/{exact_total_bytes} byte(s); {actual:?}");
+            let (exact, exact_allocations, exact_large_allocations, exact_total_bytes) =
+                count_allocation_details(|| {
+                    std::hint::black_box(left).compare(std::hint::black_box(right), NumericComparisonPolicy::Exact)
+                });
+            eprintln!(
+                "bits={bits}, scale={scale}: approximate {allocations} allocation(s)/{total_bytes} byte(s); exact {exact_allocations} allocation(s)/{exact_total_bytes} byte(s); {actual:?}"
+            );
             assert_eq!(actual, Some(expected), "bits={bits}, scale={scale}");
             assert_eq!(actual, exact, "bits={bits}, scale={scale}");
             assert_eq!(allocations, exact_allocations, "bits={bits}, scale={scale}");
