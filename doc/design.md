@@ -103,7 +103,7 @@ The default `max_depth` is 128, so depth 129 normally reports
 `StructuredDepth` before deserialization. To observe the text deserializer's
 boundary, raise the structural limit, for example:
 
-<!-- rust-example-test -->
+<!-- rust-example-test: structured-depth -->
 ```rust
 use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
 

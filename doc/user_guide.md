@@ -64,6 +64,7 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 The strict policy is the default. It preserves whitespace and rejects precision-losing numeric and Duration conversions. Boolean literals default to `true` and `false`, matched using ASCII case folding; `case_sensitive` can be configured independently. Literal matches happen before length checks. An unmatched string is then checked against `numeric.max_text_bytes`, integer lexical syntax, and `BooleanNumericPolicy` (default `ZeroOrOne`). Thus `+01` is true, `-0` is false, and `2` returns `InvalidBoolean`; setting `BooleanNumericPolicy::Reject` makes the accepted forms literal-only. An overlong unmatched string returns a `NumericTextBytes` limit error before integer parsing. Errors report type and resource context without retaining
 the source value.
 
+<!-- rust-example-test: deployment -->
 ```rust
 use std::time::Duration;
 
@@ -136,6 +137,7 @@ The following complete example accepts the three-digit result `999` and rejects
 limit is set higher than either input so the rejection identifies the result
 digit limit:
 
+<!-- rust-example-test: big-integer-limits -->
 ```rust
 use num_bigint::BigInt;
 use qubit_datatype::{
@@ -479,6 +481,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ```
 
+<!-- rust-example-test: duration-serde -->
 ```rust
 use std::time::Duration;
 use serde::Serialize;
@@ -553,7 +556,7 @@ structural admission with `StructuredDepth` before the JSON deserializer runs.
 If the application should apply the deserializer's own boundary, configure a
 larger structural limit first:
 
-<!-- rust-example-test -->
+<!-- rust-example-test: structured-depth -->
 ```rust
 use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
 
@@ -757,6 +760,7 @@ metadata without changing the general `InvalidValue` classification. Its
 `json` features and a direct `serde_json` dependency, as shown in [Bound
 structured input](#bound-structured-input):
 
+<!-- rust-example-test: json-diagnostics -->
 ```rust
 use qubit_datatype::{DataConverter, JsonConversionErrorCategory};
 

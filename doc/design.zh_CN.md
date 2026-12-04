@@ -62,7 +62,7 @@ StringMap 的结构准入也会先检查根对象，再检查条目。它先按�
 深度 129 会报告反序列化错误。默认 `max_depth` 为 128，因此深度 129 会先报告 `StructuredDepth`。
 若要观察文本反序列化器的边界，可先将上限配置为 150：
 
-<!-- rust-example-test -->
+<!-- rust-example-test: structured-depth -->
 ```rust
 use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
 

@@ -56,6 +56,7 @@ For a service that receives `PORT=8080`, `ADMIN_ENABLED=yes`, and
 `RETRY_DELAY=1500ms`, select the environment-oriented policy explicitly and
 convert each value to its requested Rust type:
 
+<!-- rust-example-test: deployment -->
 ```rust
 use std::time::Duration;
 

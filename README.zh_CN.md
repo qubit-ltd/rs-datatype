@@ -48,6 +48,7 @@ String 到 `serde_json::Value`、String 到 `StringMap`、以及 `StringMap` 到
 假设服务收到 `PORT=8080`、`ADMIN_ENABLED=yes` 和 `RETRY_DELAY=1500ms`，可以明确选择
 适合环境变量的策略，再把每个值转换为目标 Rust 类型：
 
+<!-- rust-example-test: deployment -->
 ```rust
 use std::time::Duration;
 

@@ -17,13 +17,36 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - fail closed on older Python.
     tomllib = None
 
-MARKER = "<!-- rust-example-test -->"
+MARKER_PREFIX = "<!-- rust-example-test: "
+MARKER_SUFFIX = " -->"
 DOCUMENTS = (
+    "README.md",
+    "README.zh_CN.md",
     "doc/user_guide.md",
     "doc/user_guide.zh_CN.md",
     "doc/design.md",
     "doc/design.zh_CN.md",
 )
+EXAMPLES = {
+    "README.md": {"deployment": ("converter",)},
+    "README.zh_CN.md": {"deployment": ("converter",)},
+    "doc/user_guide.md": {
+        "deployment": ("converter",),
+        "big-integer-limits": ("converter", "big-integer"),
+        "duration-serde": ("duration",),
+        "json-diagnostics": ("converter", "json"),
+        "structured-depth": ("converter", "json"),
+    },
+    "doc/user_guide.zh_CN.md": {
+        "deployment": ("converter",),
+        "big-integer-limits": ("converter", "big-integer"),
+        "duration-serde": ("duration",),
+        "json-diagnostics": ("converter", "json"),
+        "structured-depth": ("converter", "json"),
+    },
+    "doc/design.md": {"structured-depth": ("converter", "json")},
+    "doc/design.zh_CN.md": {"structured-depth": ("converter", "json")},
+}
 
 
 class CheckError(Exception):
@@ -211,10 +234,15 @@ def mirror_dependency_paths(
             candidate_directory = (manifest_directory / match.group("path")).resolve()
             package = package_by_directory.get(candidate_directory)
             if package is None:
-                raise CheckError(
-                    f"relative dependency path {match.group('path')!r} does not resolve "
-                    "to a local package in candidate Cargo metadata"
-                )
+                expected_manifest = candidate_directory / "Cargo.toml"
+                if not expected_manifest.is_file():
+                    raise CheckError(
+                        f"relative dependency path {match.group('path')!r} does not resolve "
+                        "to a package in candidate Cargo metadata or on disk"
+                    )
+                # Cargo metadata omits inactive optional dependencies. Keep their
+                # paths anchored to the candidate when mirroring the manifest.
+                return match.group("prefix") + json.dumps(str(candidate_directory))
             expected_manifest = candidate_directory / "Cargo.toml"
             if Path(str(package["manifest_path"])).resolve() != expected_manifest.resolve():
                 raise CheckError(
@@ -233,18 +261,25 @@ def manifest_self_test() -> None:
         root = Path(directory)
         candidate = root / "candidate"
         local_dependency = root / "candidate-dependency"
+        inactive_dependency = root / "inactive-dependency"
         mirror = root / "external" / "mirror"
-        for package_dir in (candidate, local_dependency, mirror):
+        for package_dir in (candidate, local_dependency, inactive_dependency, mirror):
             (package_dir / "src").mkdir(parents=True)
         (local_dependency / "Cargo.toml").write_text(
             '[package]\nname = "candidate-dependency"\nversion = "0.1.0"\nedition = "2024"\n',
             encoding="utf-8",
         )
         (local_dependency / "src/lib.rs").write_text("pub fn value() {}\n", encoding="utf-8")
+        (inactive_dependency / "Cargo.toml").write_text(
+            '[package]\nname = "inactive-dependency"\nversion = "0.1.0"\nedition = "2024"\n',
+            encoding="utf-8",
+        )
+        (inactive_dependency / "src/lib.rs").write_text("pub fn unused() {}\n", encoding="utf-8")
         candidate_manifest = candidate / "Cargo.toml"
         candidate_manifest.write_text(
             '[package]\nname = "synthetic-candidate"\nversion = "0.1.0"\nedition = "2024"\n\n'
-            '[dependencies]\ncandidate-dependency = { path = "../candidate-dependency" }\n',
+            '[dependencies]\ncandidate-dependency = { path = "../candidate-dependency" }\n'
+            'inactive-dependency = { path = "../inactive-dependency", optional = true }\n',
             encoding="utf-8",
         )
         (candidate / "src/lib.rs").write_text("pub fn use_dependency() { candidate_dependency::value(); }\n", encoding="utf-8")
@@ -279,51 +314,69 @@ def manifest_self_test() -> None:
         print("PASS Cargo mirror fixture: relative dependency resolves to candidate package")
 
 
-def extract(path: Path, relative: str) -> tuple[int, str]:
+def _marker_name(line: str) -> str | None:
+    stripped = line.strip()
+    if not (stripped.startswith(MARKER_PREFIX) and stripped.endswith(MARKER_SUFFIX)):
+        return None
+    return stripped[len(MARKER_PREFIX) : -len(MARKER_SUFFIX)].strip()
+
+
+def extract(path: Path, relative: str) -> list[tuple[str, int, str]]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    markers = [index for index, line in enumerate(lines) if line.strip() == MARKER]
-    if len(markers) != 1:
-        if len(markers) > 1:
-            line = markers[1] + 2
-        else:
-            line = next(
-                (index + 1 for index, content in enumerate(lines) if content.strip() == "```rust"),
-                1,
-            )
-        raise CheckError(f"{relative}:{line}: expected exactly one {MARKER} marker")
-
-    marker_index = markers[0]
-    start = marker_index + 2
-    if marker_index + 1 >= len(lines):
-        raise CheckError(f"{relative}:{start}: marker is not followed by a Rust fence")
-    fence = lines[marker_index + 1].strip()
-    if fence != "```rust":
-        raise CheckError(f"{relative}:{start}: marker must be followed by an independent Rust fence")
-
-    closing = next(
-        (index for index in range(marker_index + 2, len(lines)) if lines[index].strip() == "```"),
-        None,
-    )
-    if closing is None:
-        raise CheckError(f"{relative}:{start}: Rust fence is not closed")
-    return start, "\n".join(lines[marker_index + 2 : closing]) + "\n"
+    expected = EXAMPLES.get(relative)
+    if expected is None:
+        raise CheckError(f"{relative}:1: no named example inventory is configured")
+    results: list[tuple[str, int, str]] = []
+    seen: set[str] = set()
+    for marker_index, content in enumerate(lines):
+        name = _marker_name(content)
+        if name is None:
+            continue
+        start = marker_index + 3
+        if not name:
+            raise CheckError(f"{relative}:{marker_index + 1}: marker name is empty")
+        if name in seen:
+            raise CheckError(f"{relative}:{marker_index + 1}: duplicate named marker {name!r}")
+        seen.add(name)
+        if name not in expected:
+            raise CheckError(f"{relative}:{marker_index + 1}: unknown named marker {name!r}")
+        if marker_index + 1 >= len(lines) or lines[marker_index + 1].strip() != "```rust":
+            raise CheckError(f"{relative}:{start}: marker {name!r} must be followed by an independent Rust fence")
+        closing = next(
+            (index for index in range(marker_index + 2, len(lines)) if lines[index].strip() == "```"),
+            None,
+        )
+        if closing is None:
+            raise CheckError(f"{relative}:{start}: Rust fence for marker {name!r} is not closed")
+        results.append((name, start, "\n".join(lines[marker_index + 2 : closing]) + "\n"))
+    missing = set(expected) - seen
+    if missing:
+        name = sorted(missing)[0]
+        line = next((i + 1 for i, content in enumerate(lines) if content.strip() == "```rust"), 1)
+        raise CheckError(f"{relative}:{line}: missing named marker {name!r}")
+    return results
 
 
 def parser_self_test() -> None:
     cases = {
-        "missing": ("text\n", "expected exactly one"),
-        "duplicate": (f"{MARKER}\n```rust\nx\n```\n{MARKER}\n```rust\ny\n```\n", "expected exactly one"),
-        "wrong_type": (f"{MARKER}\n```text\nx\n```\n", "followed by an independent Rust fence"),
-        "unclosed": (f"{MARKER}\n```rust\nx\n", "not closed"),
+        "missing": ("text\n", "missing named marker"),
+        "duplicate": (f"{MARKER_PREFIX}deployment{MARKER_SUFFIX}\n```rust\nx\n```\n{MARKER_PREFIX}deployment{MARKER_SUFFIX}\n```rust\ny\n```\n", "duplicate named marker"),
+        "wrong_type": (f"{MARKER_PREFIX}deployment{MARKER_SUFFIX}\n```text\nx\n```\n", "followed by an independent Rust fence"),
+        "unclosed": (f"{MARKER_PREFIX}deployment{MARKER_SUFFIX}\n```rust\nx\n", "not closed"),
     }
     with tempfile.TemporaryDirectory(prefix="markdown-rust-parser-") as directory:
         path = Path(directory) / "sample.md"
         for name, (content, expected) in cases.items():
             path.write_text(content, encoding="utf-8")
+            original = EXAMPLES.get("sample.md")
+            EXAMPLES["sample.md"] = {"deployment": ("converter",)}
             try: extract(path, "sample.md")
             except CheckError as error:
                 if expected not in str(error) or "sample.md:" not in str(error): raise CheckError(f"parser case {name} reported an unexpected error: {error}") from error
             else: raise CheckError(f"parser case {name} unexpectedly passed")
+            finally:
+                if original is None: EXAMPLES.pop("sample.md", None)
+                else: EXAMPLES["sample.md"] = original
             print(f"PASS parser negative case: {name}")
 
 def main() -> int:
@@ -345,7 +398,11 @@ def main() -> int:
     root = arguments.root.resolve()
     project_root = Path(__file__).resolve().parent.parent
     try:
-        examples = [(relative, *extract(root / relative, relative)) for relative in DOCUMENTS]
+        examples = [
+            (relative, name, line, source, EXAMPLES[relative][name])
+            for relative in DOCUMENTS
+            for name, line, source in extract(root / relative, relative)
+        ]
         env = os.environ.copy()
         env.setdefault("CARGO_TARGET_DIR", str(project_root / "target"))
         rustc = shlex.split(env.get("RUSTC", "rustc"))
@@ -359,78 +416,71 @@ def main() -> int:
             return 0
         manifest = project_root / "Cargo.toml"
         lock = project_root / "Cargo.lock"
-        metadata = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--no-default-features", "--features", "converter,json", "--manifest-path", str(manifest)], cwd=project_root, env=env, text=True, capture_output=True)
-        if metadata.returncode: raise CheckError(metadata.stderr.strip() or "cargo metadata failed")
-        candidate = json.loads(metadata.stdout)
-        root_id = candidate.get("resolve", {}).get("root")
-        package = next((pkg for pkg in candidate["packages"] if pkg["id"] == root_id), None)
-        if package is None or package["name"] != "qubit-datatype" or Path(package["manifest_path"]).resolve() != manifest.resolve(): raise CheckError("candidate metadata root is not the project qubit-datatype package")
-        expected_features = {"converter", "duration", "json"}
-        root_node = next((node for node in candidate["resolve"]["nodes"] if node["id"] == root_id), None)
-        if root_node is None or set(root_node["features"]) != expected_features: raise CheckError(f"candidate metadata feature mismatch: {sorted(root_node['features']) if root_node else 'missing'}")
-        with tempfile.TemporaryDirectory(prefix="markdown-cargo-package-") as directory:
-            temp = Path(directory)
-            src = temp / "src"; src.mkdir()
-            dependency_path = manifest.parent
-            mirror_manifest = mirror_dependency_paths(
-                manifest.read_text(encoding="utf-8"), manifest.parent, candidate["packages"]
-            )
-            for target_dir in ("examples", "benches", "tests"):
-                if (dependency_path / target_dir).is_dir():
-                    (temp / target_dir).symlink_to(dependency_path / target_dir, target_is_directory=True)
-            mirror_manifest = mirror_manifest.replace("[lib]\n", "[lib]\npath = " + json.dumps(str(dependency_path / "src/lib.rs")) + "\n", 1)
-            mirror_manifest += "\n" + ''.join(
-                f'[[bin]]\nname = "example-{i}"\npath = ' + json.dumps(str(src / f"example-{i}.rs")) + '\n\n'
-                for i in range(len(examples))
-            )
-            (temp / "Cargo.toml").write_text(mirror_manifest, encoding="utf-8")
-            if not lock.is_file(): raise CheckError(f"candidate Cargo.lock is not readable: {lock}")
-            (temp / "Cargo.lock").write_bytes(lock.read_bytes())
-            for index, (relative, line, source) in enumerate(examples):
-                wrapped = source if re.search(r"\bfn\s+main\s*\(", source) else f"fn main() {{\n{source}\n}}\n"
-                (src / f"example-{index}.rs").write_text(wrapped, encoding="utf-8")
-            package_metadata = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(temp / "Cargo.toml"), "--no-default-features", "--features", "converter,json"], cwd=project_root, env=env, text=True, capture_output=True)
-            if package_metadata.returncode: raise CheckError("temporary Cargo package changed the candidate lock/dependency graph: " + package_metadata.stderr.strip())
-            external = json.loads(package_metadata.stdout)
-            external_root = external.get("resolve", {}).get("root")
-            temp_pkg = next((pkg for pkg in external["packages"] if pkg["id"] == external_root), None)
-            datatype = [pkg for pkg in external["packages"] if pkg["name"] == "qubit-datatype"]
-            if temp_pkg is None or temp_pkg["name"] != "qubit-datatype" or Path(temp_pkg["manifest_path"]).resolve() != (temp / "Cargo.toml").resolve(): raise CheckError("temporary Cargo package identity or manifest path is invalid")
-            mirror_root_node = next(
-                (node for node in external["resolve"]["nodes"] if node["id"] == external_root),
-                None,
-            )
-            if mirror_root_node is None or set(mirror_root_node["features"]) != expected_features:
-                raise CheckError("temporary package feature set differs from candidate package features")
-            candidate_deps = {
-                (pkg["name"], pkg["version"]): (
-                    pkg.get("source"), str(Path(pkg["manifest_path"]).resolve())
-                )
-                for pkg in candidate["packages"]
-                if pkg["id"] != root_id
-            }
-            external_deps = {
-                (pkg["name"], pkg["version"]): (
-                    pkg.get("source"), str(Path(pkg["manifest_path"]).resolve())
-                )
-                for pkg in external["packages"]
-                if pkg["id"] != external_root
-            }
-            if candidate_deps != external_deps:
-                raise CheckError(
-                    "temporary package dependency paths or lock graph differ from candidate metadata"
-                )
-            command = ["cargo", "build", "--locked", "--manifest-path", str(temp / "Cargo.toml"), "--no-default-features", "--features", "converter,json", "--target", host, "--message-format=json"]
-            built = subprocess.run(command, cwd=project_root, env=env, text=True, capture_output=True)
-            if built.returncode: raise CheckError(built.stderr.strip() or built.stdout.strip() or "Cargo build failed")
-            records = [json.loads(line) for line in built.stdout.splitlines() if line.startswith("{")]
-            for index, (relative, line, _) in enumerate(examples):
-                name = f"example-{index}"
-                matches = [Path(record["executable"]) for record in records if record.get("reason") == "compiler-artifact" and record.get("target", {}).get("name") == name and record.get("executable")]
-                if len(matches) != 1: raise CheckError(f"Cargo did not report exactly one executable for {name}")
-                run = subprocess.run([str(matches[0])], cwd=project_root, env=env, text=True, capture_output=True)
-                if run.returncode: raise CheckError(f"{relative}:{line}: example exited {run.returncode}: {run.stderr.strip()}")
-                print(f"PASS {relative}:{line}")
+        groups: dict[tuple[str, ...], list[tuple[str, str, int, str, tuple[str, ...]]]] = {}
+        for example in examples:
+            groups.setdefault(example[4], []).append(example)
+        if not lock.is_file(): raise CheckError(f"candidate Cargo.lock is not readable: {lock}")
+        for feature_set, group in groups.items():
+            feature_arg = ",".join(feature_set)
+            metadata = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--no-default-features", "--features", feature_arg, "--manifest-path", str(manifest)], cwd=project_root, env=env, text=True, capture_output=True)
+            if metadata.returncode: raise CheckError(metadata.stderr.strip() or f"cargo metadata failed for {feature_arg}")
+            candidate = json.loads(metadata.stdout)
+            root_id = candidate.get("resolve", {}).get("root")
+            package = next((pkg for pkg in candidate["packages"] if pkg["id"] == root_id), None)
+            if package is None or package["name"] != "qubit-datatype" or Path(package["manifest_path"]).resolve() != manifest.resolve(): raise CheckError("candidate metadata root is not the project qubit-datatype package")
+            expected_features = set(feature_set)
+            if "converter" in expected_features: expected_features.add("duration")
+            root_node = next((node for node in candidate["resolve"]["nodes"] if node["id"] == root_id), None)
+            if root_node is None or set(root_node["features"]) != expected_features: raise CheckError(f"candidate metadata feature mismatch for {feature_arg}: {sorted(root_node['features']) if root_node else 'missing'}")
+            with tempfile.TemporaryDirectory(prefix="markdown-cargo-package-") as directory:
+                temp = Path(directory)
+                src = temp / "src"; src.mkdir()
+                dependency_path = manifest.parent
+                mirror_manifest = mirror_dependency_paths(manifest.read_text(encoding="utf-8"), manifest.parent, candidate["packages"])
+                for target_dir in ("examples", "benches", "tests"):
+                    if (dependency_path / target_dir).is_dir(): (temp / target_dir).symlink_to(dependency_path / target_dir, target_is_directory=True)
+                mirror_manifest = mirror_manifest.replace("[lib]\n", "[lib]\npath = " + json.dumps(str(dependency_path / "src/lib.rs")) + "\n", 1)
+                mirror_manifest += "\n" + ''.join(f'[[example]]\nname = "example-{i}"\npath = ' + json.dumps(str(src / f"example-{i}.rs")) + '\n\n' for i in range(len(group)))
+                (temp / "Cargo.toml").write_text(mirror_manifest, encoding="utf-8")
+                (temp / "Cargo.lock").write_bytes(lock.read_bytes())
+                for index, (relative, _, line, source, _) in enumerate(group):
+                    wrapped = source if re.search(r"\bfn\s+main\s*\(", source) else f"fn main() {{\n{source}\n}}\n"
+                    (src / f"example-{index}.rs").write_text(wrapped, encoding="utf-8")
+                package_metadata = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(temp / "Cargo.toml"), "--no-default-features", "--features", feature_arg], cwd=project_root, env=env, text=True, capture_output=True)
+                if package_metadata.returncode: raise CheckError("temporary Cargo package changed the candidate lock/dependency graph: " + package_metadata.stderr.strip())
+                external = json.loads(package_metadata.stdout)
+                external_root = external.get("resolve", {}).get("root")
+                temp_pkg = next((pkg for pkg in external["packages"] if pkg["id"] == external_root), None)
+                if temp_pkg is None or temp_pkg["name"] != "qubit-datatype" or Path(temp_pkg["manifest_path"]).resolve() != (temp / "Cargo.toml").resolve(): raise CheckError("temporary package identity or manifest path is invalid")
+                mirror_root_node = next((node for node in external["resolve"]["nodes"] if node["id"] == external_root), None)
+                if mirror_root_node is None or set(mirror_root_node["features"]) != expected_features: raise CheckError("temporary package feature set differs from candidate package features")
+                candidate_deps = {(pkg["name"], pkg["version"]): (pkg.get("source"), str(Path(pkg["manifest_path"]).resolve())) for pkg in candidate["packages"] if pkg["id"] != root_id}
+                external_deps = {(pkg["name"], pkg["version"]): (pkg.get("source"), str(Path(pkg["manifest_path"]).resolve())) for pkg in external["packages"] if pkg["id"] != external_root}
+                if candidate_deps != external_deps: raise CheckError("temporary package dependency paths or lock graph differ from candidate metadata")
+                for index, (relative, _, line, _, _) in enumerate(group):
+                    name = f"example-{index}"
+                    command = ["cargo", "build", "--locked", "--manifest-path", str(temp / "Cargo.toml"), "--no-default-features", "--features", feature_arg, "--target", host, "--message-format=json", "--example", name]
+                    built = subprocess.run(command, cwd=project_root, env=env, text=True, capture_output=True)
+                    if built.returncode:
+                        diagnostics = [
+                            json.loads(output_line).get("message", {}).get("rendered", "")
+                            for output_line in built.stdout.splitlines()
+                            if output_line.startswith("{")
+                            and json.loads(output_line).get("reason") == "compiler-message"
+                        ]
+                        detail = "\n".join(item for item in diagnostics if item).strip()
+                        if not detail: detail = built.stderr.strip() or built.stdout.strip() or "Cargo build failed"
+                        generated_line = re.search(r"-->\s+src/example-\d+\.rs:(\d+):", detail)
+                        source_is_wrapped = not re.search(r"\bfn\s+main\s*\(", group[index][3])
+                        source_line = int(generated_line.group(1)) - int(source_is_wrapped) if generated_line else 1
+                        markdown_line = line + source_line - 1
+                        raise CheckError(f"{relative}:{markdown_line}: compilation failed with features {feature_arg}: {detail}")
+                    records = [json.loads(output_line) for output_line in built.stdout.splitlines() if output_line.startswith("{")]
+                    matches = [Path(record["executable"]) for record in records if record.get("reason") == "compiler-artifact" and record.get("target", {}).get("name") == name and record.get("executable")]
+                    if len(matches) != 1: raise CheckError(f"{relative}:{line}: Cargo did not report exactly one executable for {name}")
+                    run = subprocess.run([str(matches[0])], cwd=project_root, env=env, text=True, capture_output=True)
+                    if run.returncode: raise CheckError(f"{relative}:{line}: example exited {run.returncode}: {run.stderr.strip()}")
+                    print(f"PASS {relative}:{line} ({feature_arg})")
         return 0
     except (OSError, KeyError, ValueError, CheckError) as error:
         print(f"error: {error}", file=sys.stderr)

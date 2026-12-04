@@ -55,6 +55,7 @@ feature 的 `qubit-datatype = "0.16"` 即可。
 
 严格策略是默认值：保留空白，并拒绝会损失精度的数值和 Duration 转换。默认布尔字面量为 `true` 和 `false`，按 ASCII 字母大小写折叠匹配；可独立设置 `case_sensitive`。字面量匹配先于长度检查。未匹配的文本依次检查 `numeric.max_text_bytes`、整数词法和 `BooleanNumericPolicy`（默认为 `ZeroOrOne`）。因此 `+01` 为真、`-0` 为假，而 `2` 返回 `InvalidBoolean`；将策略设为 `BooleanNumericPolicy::Reject` 即可只接受字面量。超长的未匹配文本会先返回 `NumericTextBytes` 限额错误。错误包含类型和资源上下文，不会保留来源值。处理环境变量风格的输入时，通常可明确选用 `env_friendly()`。
 
+<!-- rust-example-test: deployment -->
 ```rust
 use std::time::Duration;
 
@@ -117,6 +118,7 @@ num-bigint = "0.4"
 下面的完整示例接受三位结果 `999`，并拒绝 `1000`，因为生成的 `BigInt` 有四位。文本上限
 高于这两个输入的长度，因此拒绝原因是结果位数超限：
 
+<!-- rust-example-test: big-integer-limits -->
 ```rust
 use num_bigint::BigInt;
 use qubit_datatype::{
@@ -401,6 +403,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ```
 
+<!-- rust-example-test: duration-serde -->
 ```rust
 use std::time::Duration;
 use serde::Serialize;
@@ -455,7 +458,7 @@ serde_json = "1.0"
 默认 `max_depth` 为 128，因此深度 129 的文本值会在 JSON 解码器运行前因结构准入失败，报告
 `StructuredDepth`。若应用需要观察解码器自身的深度边界，应先提高结构深度上限：
 
-<!-- rust-example-test -->
+<!-- rust-example-test: structured-depth -->
 ```rust
 use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
 
@@ -633,6 +636,7 @@ JSON 转换失败时，可通过 `json_diagnostic()` 查看解码器提供的安
 `UnexpectedTopLevel` 或 `Deserialize`。下面示例使用 `converter` 和 `json` 两个 feature，并直接依赖
 `serde_json`；依赖配置见[限制结构化输入](#限制结构化输入)：
 
+<!-- rust-example-test: json-diagnostics -->
 ```rust
 use qubit_datatype::{DataConverter, JsonConversionErrorCategory};
 
