@@ -14,6 +14,10 @@ use num_traits::Zero;
 /// Projects an integer to its nearest-even binary64 value without scanning or
 /// copying the full magnitude.
 ///
+/// # Parameters
+///
+/// * `value` - Integer to project.
+///
 /// # Returns
 ///
 /// The rounded finite value, or `None` when rounding overflows to infinity.

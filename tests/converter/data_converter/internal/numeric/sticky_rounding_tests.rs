@@ -53,7 +53,8 @@ fn test_bigint_f64_sticky_rounding_and_strict_errors() {
     }
 }
 
-/// Verifies the finite overflow boundary rounds once and reports infinity as range failure.
+/// Verifies the finite overflow boundary rounds once and reports infinity as
+/// range failure.
 #[test]
 fn test_bigint_f64_maximum_finite_and_overflow_boundary() {
     let maximum = (BigInt::from(1_u8) << 1024_usize) - (BigInt::from(1_u8) << 971_usize);
