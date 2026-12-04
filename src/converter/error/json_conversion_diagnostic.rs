@@ -15,6 +15,9 @@ use super::json_conversion_error_category::JsonConversionErrorCategory;
 /// It never retains the input or the decoder error text. Coordinates describe
 /// the text passed to the decoder (which may already have been normalized);
 /// column conventions are supplied by the decoder and can vary by category.
+/// `InvalidJson` and `NumberOutOfRange` columns count Unicode characters;
+/// `Deserialize` columns count UTF-8 bytes. Serialization and JSON budget
+/// failures do not carry a diagnostic.
 ///
 /// Obtain a diagnostic from a
 /// [`DataConversionError::json_diagnostic()`]. The diagnostic type is part of
@@ -88,8 +91,9 @@ impl JsonConversionDiagnostic {
 
     /// Returns the decoder-provided column, when available.
     ///
-    /// Invalid JSON syntax reports a character column, while target
-    /// deserialization reports a byte column.
+    /// `InvalidJson` and `NumberOutOfRange` report character columns, while
+    /// `Deserialize` reports a byte column. Other categories follow the
+    /// decoder's convention; the coordinate may be absent.
     #[inline]
     pub const fn column(&self) -> Option<usize> {
         self.column
