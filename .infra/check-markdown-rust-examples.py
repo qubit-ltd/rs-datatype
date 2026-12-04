@@ -12,6 +12,10 @@ import shlex
 import subprocess
 import sys
 import tempfile
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - fail closed on older Python.
+    tomllib = None
 
 MARKER = "<!-- rust-example-test -->"
 DOCUMENTS = (
@@ -24,6 +28,98 @@ DOCUMENTS = (
 
 class CheckError(Exception):
     pass
+
+
+def _config_target_entries(
+    config_path: Path, active: set[Path]
+) -> list[tuple[list[str], str, bool]]:
+    """Return build.target values from a Cargo config and its includes, low to high."""
+    resolved = config_path.resolve()
+    if resolved in active:
+        raise CheckError(f"Cargo config include cycle at {resolved}")
+    if tomllib is None:
+        raise CheckError("Python tomllib is unavailable; cannot safely resolve Cargo build.target")
+    try:
+        document = tomllib.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        raise CheckError(f"cannot parse Cargo config {resolved}: {error}") from error
+
+    active.add(resolved)
+    targets: list[tuple[list[str], str, bool]] = []
+    includes = document.get("include", [])
+    if not isinstance(includes, list):
+        raise CheckError(f"Cargo config {resolved} has an invalid include value")
+    for include in includes:
+        optional = False
+        if isinstance(include, str):
+            include_path = include
+        elif isinstance(include, dict) and isinstance(include.get("path"), str):
+            include_path = include["path"]
+            optional = include.get("optional", False)
+            if not isinstance(optional, bool):
+                raise CheckError(f"Cargo config {resolved} has an invalid include optional flag")
+        else:
+            raise CheckError(f"Cargo config {resolved} has an unsupported include entry")
+        included_path = (resolved.parent / include_path).resolve()
+        if not included_path.exists() and optional:
+            continue
+        targets.extend(_config_target_entries(included_path, active))
+
+    build = document.get("build", {})
+    if not isinstance(build, dict):
+        raise CheckError(f"Cargo config {resolved} has an invalid [build] table")
+    if "target" in build:
+        value = build["target"]
+        is_array = isinstance(value, list)
+        values = [value] if isinstance(value, str) else value
+        if not isinstance(values, list) or not values or not all(isinstance(item, str) for item in values):
+            raise CheckError(f"Cargo config {resolved} has an unsupported build.target value")
+        targets.append((values, str(resolved), is_array))
+    active.remove(resolved)
+    return targets
+
+
+def configured_target(project_root: Path, env: dict[str, str]) -> tuple[list[str], str]:
+    """Resolve Cargo's build.target from its environment and config-file hierarchy."""
+    if "CARGO_BUILD_TARGET" in env:
+        value = env["CARGO_BUILD_TARGET"]
+        if not value.strip():
+            raise CheckError("CARGO_BUILD_TARGET is empty; cannot safely resolve Cargo target")
+        return [value], "CARGO_BUILD_TARGET"
+
+    cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo")).expanduser()
+    if not cargo_home.is_absolute():
+        cargo_home = project_root / cargo_home
+    config_paths: list[Path] = []
+    for directory in reversed((project_root, *project_root.parents)):
+        cargo_config_dir = directory / ".cargo"
+        legacy = cargo_config_dir / "config"
+        modern = cargo_config_dir / "config.toml"
+        if legacy.is_file():
+            config_paths.append(legacy)
+        elif modern.is_file():
+            config_paths.append(modern)
+    home_legacy = cargo_home / "config"
+    home_modern = cargo_home / "config.toml"
+    if home_legacy.is_file():
+        config_paths.insert(0, home_legacy)
+    elif home_modern.is_file():
+        config_paths.insert(0, home_modern)
+
+    merged_targets: list[str] = []
+    merged_is_array = False
+    source = "Cargo default host target"
+    for config_path in config_paths:
+        for values, config_source, is_array in _config_target_entries(config_path, set()):
+            # Cargo merges array-valued settings in precedence order; scalar values
+            # are replaced by the deeper config layer.
+            if is_array and merged_is_array:
+                merged_targets.extend(values)
+            else:
+                merged_targets = values.copy()
+                merged_is_array = is_array
+            source = config_source
+    return merged_targets or ["host-tuple"], source
 
 
 def extract(path: Path, relative: str) -> tuple[int, str]:
@@ -114,11 +210,19 @@ def main() -> int:
     if host is None:
         print("error: selected rustc did not report a host triple", file=sys.stderr)
         return 1
-    requested_target = env.get("CARGO_BUILD_TARGET")
-    if requested_target and requested_target != host:
+    try:
+        requested_targets, target_source = configured_target(project_root, env)
+    except CheckError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    non_native_targets = [
+        target_name for target_name in requested_targets
+        if target_name not in (host, "host-tuple")
+    ]
+    if non_native_targets:
         print(
-            f"SKIP native Markdown execution: configured target {requested_target} "
-            f"differs from rustc host {host}",
+            f"SKIP native Markdown execution: Cargo build.target from {target_source} "
+            f"requests {', '.join(requested_targets)}, rustc host is {host}",
             file=sys.stderr,
         )
         return 0
