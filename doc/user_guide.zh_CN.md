@@ -451,6 +451,7 @@ serde_json = "1.0"
 默认 `max_depth` 为 128，因此深度 129 的文本值会在 JSON 解码器运行前因结构准入失败，报告
 `StructuredDepth`。若应用需要观察解码器自身的深度边界，应先提高结构深度上限：
 
+<!-- rust-example-test -->
 ```rust
 use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
 

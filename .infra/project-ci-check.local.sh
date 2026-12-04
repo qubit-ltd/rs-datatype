@@ -49,3 +49,5 @@ if manifest != expected_manifest:
 
 print(f"fuzz lock preflight passed: qubit-datatype at {manifest}")
 PY
+
+python3 "$project_root/.infra/check-markdown-rust-examples.py" --root "$project_root"

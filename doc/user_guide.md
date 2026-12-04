@@ -546,6 +546,7 @@ structural admission with `StructuredDepth` before the JSON deserializer runs.
 If the application should apply the deserializer's own boundary, configure a
 larger structural limit first:
 
+<!-- rust-example-test -->
 ```rust
 use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
 
