@@ -45,6 +45,7 @@ thread_local! {
     static LARGE_ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
     static MAX_ALLOCATION: Cell<Option<usize>> = const { Cell::new(None) };
     static LAST_MAX_ALLOCATION: Cell<usize> = const { Cell::new(0) };
+    static MATCHING_ALLOCATION: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
 fn record_allocation(size: usize) {
@@ -56,6 +57,11 @@ fn record_allocation(size: usize) {
     let _ = MAX_ALLOCATION.try_with(|maximum| {
         if let Some(current) = maximum.get() {
             maximum.set(Some(current.max(size)));
+        }
+    });
+    let _ = MATCHING_ALLOCATION.try_with(|matching| {
+        if let Some((requested, count)) = matching.get() {
+            matching.set(Some((requested, count.saturating_add(usize::from(size == requested)))));
         }
     });
 }
@@ -98,7 +104,14 @@ impl AllocationTracking {
     fn start() -> Self {
         let _ = LARGE_ALLOCATIONS.try_with(|count| count.set(Some(0)));
         let _ = MAX_ALLOCATION.try_with(|maximum| maximum.set(Some(0)));
+        let _ = MATCHING_ALLOCATION.try_with(|matching| matching.set(None));
         Self { armed: true }
+    }
+
+    fn start_matching(size: usize) -> Self {
+        let tracking = Self::start();
+        let _ = MATCHING_ALLOCATION.try_with(|matching| matching.set(Some((size, 0))));
+        tracking
     }
 
     fn finish(mut self) -> usize {
@@ -108,9 +121,25 @@ impl AllocationTracking {
         let maximum = MAX_ALLOCATION
             .try_with(|maximum| maximum.replace(None).unwrap_or(0))
             .unwrap_or(0);
+        let _ = MATCHING_ALLOCATION.try_with(|matching| matching.set(None));
         let _ = LAST_MAX_ALLOCATION.try_with(|last| last.set(maximum));
         self.armed = false;
         count
+    }
+
+    fn finish_matching(mut self) -> (usize, usize) {
+        let large_allocations = LARGE_ALLOCATIONS
+            .try_with(|count| count.replace(None).unwrap_or(0))
+            .unwrap_or(0);
+        let matching_allocations = MATCHING_ALLOCATION
+            .try_with(|matching| matching.replace(None).map_or(0, |(_, count)| count))
+            .unwrap_or(0);
+        let maximum = MAX_ALLOCATION
+            .try_with(|maximum| maximum.replace(None).unwrap_or(0))
+            .unwrap_or(0);
+        let _ = LAST_MAX_ALLOCATION.try_with(|last| last.set(maximum));
+        self.armed = false;
+        (large_allocations, matching_allocations)
     }
 }
 
@@ -118,6 +147,7 @@ impl Drop for AllocationTracking {
     fn drop(&mut self) {
         if self.armed {
             let _ = LARGE_ALLOCATIONS.try_with(|count| count.set(None));
+            let _ = MATCHING_ALLOCATION.try_with(|matching| matching.set(None));
         }
     }
 }
@@ -360,6 +390,86 @@ fn test_string_map_output_keeps_canonical_order_after_eight_entries() {
     );
 
     assert_eq!(DataConverter::from(&source).to::<String>(), Ok(expected));
+}
+
+#[test]
+fn test_string_map_success_allocation_boundaries_use_only_needed_windows() {
+    for size in [1, 8, 9, 16, 17, 65_535, 65_536] {
+        let source = (0..size)
+            .rev()
+            .map(|index| (format!("key-{index:05}-é\\\""), "value".to_owned()))
+            .collect::<HashMap<_, _>>();
+        let expected = format!(
+            "{{{}}}",
+            (0..size)
+                .map(|index| format!("\"key-{index:05}-é\\\\\\\"\":\"value\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let policy = ConversionPolicy::default();
+        let limits = ConversionLimits::default();
+
+        for mode in 0..3 {
+            let owned_source = source.clone();
+            let mut session = ConversionSession::new(&policy, &limits);
+            let tracking = AllocationTracking::start();
+            let output = match mode {
+                0 => DataConverter::from(&source).to_in::<String>(&mut session),
+                1 => DataConverter::from(&source).into_target_in::<String>(&mut session),
+                _ => DataConverter::from(owned_source).into_target_in::<String>(&mut session),
+            }
+            .expect("the successful StringMap output fits default budgets");
+            let serializer_allocations = tracking.finish();
+            assert_eq!(output, expected, "size={size}, mode={mode}");
+            assert_eq!(session.output_bytes_used(), expected.len() as u64);
+            if size <= 17 {
+                assert_eq!(
+                    serializer_allocations, 0,
+                    "small output buffer should stay below 4 KiB"
+                );
+            }
+        }
+
+        for mode in 0..3 {
+            let owned_source = source.clone();
+            let mut session = ConversionSession::new(&policy, &limits);
+            let sorting_buffer_size = match mode {
+                0 | 1 if size > 8 => size * std::mem::size_of::<(&String, &String)>(),
+                _ => usize::MAX,
+            };
+            let tracking = AllocationTracking::start_matching(sorting_buffer_size);
+            let output = match mode {
+                0 => DataConverter::from(&source).to_in::<serde_json::Value>(&mut session),
+                1 => DataConverter::from(&source).into_target_in::<serde_json::Value>(&mut session),
+                _ => DataConverter::from(owned_source)
+                    .into_target_in::<serde_json::Value>(&mut session),
+            }
+            .expect("the successful StringMap-to-JSON conversion fits default budgets");
+            let (json_allocations, sorting_buffer_allocations) = tracking.finish_matching();
+            assert_eq!(
+                output.as_object().expect("map output is an object").len(),
+                size
+            );
+            assert_eq!(session.structured_nodes_used(), (size as u64) + 1);
+            assert_eq!(
+                sorting_buffer_allocations,
+                usize::from(mode < 2 && size > 8),
+                "borrowed JSON materialization should allocate exactly one sort vector; size={size}, mode={mode}, request={sorting_buffer_size}, max={}",
+                LAST_MAX_ALLOCATION.with(Cell::get)
+            );
+            if size <= 17 {
+                assert_eq!(
+                    json_allocations, 0,
+                    "small JSON object should stay below 4 KiB; mode={mode}"
+                );
+            } else {
+                assert!(
+                    json_allocations > 0,
+                    "large JSON output owns its entries; mode={mode}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
