@@ -423,7 +423,8 @@ impl<'a> ConversionSession<'a> {
     ) -> Result<Value, DataConversionError> {
         let decode = JsonDecodeSession::borrowing_value(self.budget.structured_mut());
         JsonDecoder::new(decode)
-            .decode_value_last_wins_utf8(input)
+            // Serde counts the terminal scalar in its 128 recursion levels; this API counts containers.
+            .decode_value_last_wins_utf8_with_container_limit(input, 127)
             .map(SafeJsonValue::into_value)
             .map_err(|error| map_json_decode_error(from, to, error))
     }

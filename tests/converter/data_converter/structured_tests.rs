@@ -541,12 +541,15 @@ fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
                 assert_eq!(consuming_session.structured_nodes_used(), 0);
             } else {
                 let mut builtin_session = ConversionSession::new(&policy, limits);
-                assert!(
-                    DataConverter::from(text_129.as_str())
-                        .to_in::<serde_json::Value>(&mut builtin_session)
-                        .is_ok(),
-                    "the last-wins backend follows the relaxed structural depth limit"
+                let builtin_error = DataConverter::from(text_129.as_str())
+                    .to_in::<serde_json::Value>(&mut builtin_session)
+                    .expect_err("built-in text decoding retains the serde_json depth boundary");
+                assert_eq!(builtin_error.kind(), DataConversionErrorKind::InvalidValue);
+                assert_eq!(
+                    builtin_error.json_diagnostic().unwrap().category(),
+                    JsonConversionErrorCategory::Deserialize
                 );
+                assert_eq!(builtin_session.structured_nodes_used(), 0);
                 let mut session = ConversionSession::new(&policy, limits);
                 let error = DataConverter::from(text_129.as_str())
                     .to_in::<DecodeJsonTarget>(&mut session)
@@ -557,6 +560,16 @@ fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
                     JsonConversionErrorCategory::Deserialize
                 );
                 assert_eq!(session.structured_nodes_used(), 0);
+                let mut consuming_builtin_session = ConversionSession::new(&policy, limits);
+                let consuming_builtin_error = DataConverter::from(text_129.clone())
+                    .into_target_in::<serde_json::Value>(&mut consuming_builtin_session)
+                    .expect_err("consuming built-in text decoding has the same depth boundary");
+                assert_eq!(consuming_builtin_error.kind(), DataConversionErrorKind::InvalidValue);
+                assert_eq!(
+                    consuming_builtin_error.json_diagnostic().unwrap().category(),
+                    JsonConversionErrorCategory::Deserialize
+                );
+                assert_eq!(consuming_builtin_session.structured_nodes_used(), 0);
                 assert!(
                     DataConverter::from(&value_129)
                         .to_with::<serde_json::Value>(&policy, limits)
@@ -621,6 +634,39 @@ fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
         .expect_err("custom text deserialization reports its decoder error");
     assert_eq!(custom_error.kind(), DataConversionErrorKind::InvalidValue);
     assert_eq!(custom_session.structured_nodes_used(), 0);
+}
+
+/// Verifies a built-in text-depth failure retains earlier admissions only.
+#[cfg(feature = "json")]
+#[test]
+fn test_json_text_depth_failure_keeps_prior_charges_transactional() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::builder()
+        .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+        .build();
+    let too_deep = format!("{}0{}", "[".repeat(128), "]".repeat(128));
+    let mut session = ConversionSession::new(&policy, &limits);
+    DataConverter::from("[1]")
+        .to_in::<serde_json::Value>(&mut session)
+        .expect("the first value is admitted");
+    let nodes_before = session.structured_nodes_used();
+    let payload_before = session.structured_payload_bytes_used();
+    let output_before = session.output_bytes_used();
+
+    let error = DataConverter::from(too_deep.as_str())
+        .to_in::<serde_json::Value>(&mut session)
+        .expect_err("the built-in text decoder rejects container 129");
+
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(
+        error.json_diagnostic().unwrap().category(),
+        JsonConversionErrorCategory::Deserialize
+    );
+    assert_eq!(session.items_used(), 2);
+    assert_eq!(session.input_bytes_used(), 3 + too_deep.len() as u64);
+    assert_eq!(session.structured_nodes_used(), nodes_before);
+    assert_eq!(session.structured_payload_bytes_used(), payload_before);
+    assert_eq!(session.output_bytes_used(), output_before);
 }
 
 /// Verifies StringMap-to-String rejects a known map size before JSON traversal.

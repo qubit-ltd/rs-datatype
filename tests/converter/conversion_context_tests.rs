@@ -485,6 +485,37 @@ fn test_text_json_value_delegation_charges_actual_decode() {
     }
 }
 
+/// A same-descriptor text delegation retains the built-in depth boundary.
+#[cfg(feature = "json")]
+#[test]
+fn test_text_json_same_descriptor_delegation_rejects_excess_depth() {
+    let policy = ConversionPolicy::strict();
+    let limits = ConversionLimits::builder()
+        .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+        .build();
+    let text = format!("{}0{}", "[".repeat(128), "]".repeat(128));
+
+    for consuming in [false, true] {
+        let mut session = ConversionSession::new(&policy, &limits);
+        let result = if consuming {
+            DataConverter::from(text.clone()).into_target_in::<JsonValueDelegation>(&mut session)
+        } else {
+            DataConverter::from(text.as_str()).to_in::<JsonValueDelegation>(&mut session)
+        };
+        let error = result.expect_err("same-descriptor delegation uses built-in text decoding");
+        assert_eq!(error.kind(), qubit_datatype::DataConversionErrorKind::InvalidValue);
+        assert_eq!(
+            error.json_diagnostic().unwrap().category(),
+            qubit_datatype::JsonConversionErrorCategory::Deserialize
+        );
+        assert_eq!(session.items_used(), 1);
+        assert_eq!(session.input_bytes_used(), text.len() as u64);
+        assert_eq!(session.structured_nodes_used(), 0);
+        assert_eq!(session.structured_payload_bytes_used(), 0);
+        assert_eq!(session.output_bytes_used(), 0);
+    }
+}
+
 /// Literal protocol-shaped keys use the same-descriptor built-in delegation.
 #[cfg(feature = "json")]
 #[test]
