@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 use bigdecimal::BigDecimal;
 #[cfg(all(feature = "big-decimal", feature = "big-integer"))]
 use bigdecimal::BigDecimalRef;
-#[cfg(feature = "big-integer")]
+#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 use num_bigint::BigInt;
 #[cfg(feature = "big-integer")]
 use num_rational::BigRational;
@@ -26,6 +26,8 @@ use num_traits::Zero;
 
 use super::NumericComparisonPolicy;
 use super::internal::NumberRepr;
+#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+use super::internal::bigint_to_f64_nearest_even;
 #[cfg(feature = "big-integer")]
 use super::internal::compare_big_integer_float;
 use super::internal::compare_magnitude;
@@ -759,7 +761,7 @@ impl<'a> NumberRef<'a> {
             NumberRepr::Float32(value) => Some(f64::from(value)),
             NumberRepr::Float64(value) => Some(value),
             #[cfg(feature = "big-integer")]
-            NumberRepr::BigInteger(value) => value.to_f64(),
+            NumberRepr::BigInteger(value) => bigint_to_f64_nearest_even(value),
             #[cfg(feature = "big-decimal")]
             NumberRepr::BigDecimal(value) => {
                 let (coefficient, scale) = value.as_bigint_and_scale();
@@ -781,7 +783,15 @@ impl<'a> NumberRef<'a> {
                         return None;
                     }
                 }
-                value.to_f64()
+                if scale < 0 && !coefficient.is_zero() {
+                    let exponent = u32::try_from(scale.unsigned_abs()).ok()?;
+                    let scaled = coefficient.into_owned() * BigInt::from(10_u8).pow(exponent);
+                    bigint_to_f64_nearest_even(&scaled)
+                } else if scale == 0 {
+                    bigint_to_f64_nearest_even(&coefficient)
+                } else {
+                    value.to_f64()
+                }
             }
             #[cfg(not(any(feature = "big-integer", feature = "big-decimal")))]
             NumberRepr::Lifetime(_, impossible) => match impossible {},

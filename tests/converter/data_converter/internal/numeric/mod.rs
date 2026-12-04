@@ -15,4 +15,6 @@ mod float_text_oracle_tests;
 mod float_text_tests;
 mod integer_tests;
 mod parsed_number_tests;
+#[cfg(feature = "big-integer")]
+mod sticky_rounding_tests;
 mod syntax_tests;

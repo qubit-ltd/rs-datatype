@@ -16,6 +16,8 @@ use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
 #[cfg(any(feature = "big-integer", feature = "big-decimal"))]
 use num_rational::BigRational;
+#[cfg(all(feature = "big-integer", feature = "big-decimal"))]
+use num_traits::ToPrimitive;
 use proptest::arbitrary::any;
 use proptest::prop_assert_eq;
 use proptest::prop_assert_ne;
@@ -1328,6 +1330,54 @@ fn test_number_ref_comparison_large_big_integer_floats() {
         assert_exact(positive_ref, NumberRef::from(f64::NAN), None);
         assert_exact(negative_ref, NumberRef::from(f64::NAN), None);
     }
+}
+
+/// Checks nearest-even projections for BigInteger and decimal scales.
+#[cfg(all(feature = "big-integer", feature = "big-decimal"))]
+#[test]
+fn test_number_ref_approximate_big_integer_sticky_rounding_and_decimal_scales() {
+    let base = BigInt::from(1_u8) << 128_usize;
+    let midpoint = &base + (BigInt::from(1_u8) << 75_usize);
+    let upper = &midpoint + (BigInt::from(1_u8) << 63_usize);
+    let positive_expected = NumberRef::from(f64::from_bits(0x47f0_0000_0000_0001));
+    let negative_expected = NumberRef::from(f64::from_bits(0xc7f0_0000_0000_0001));
+    for (value, expected) in [
+        (upper.clone(), positive_expected),
+        (-upper.clone(), negative_expected),
+    ] {
+        let integer = NumberRef::from(&value);
+        assert_eq!(
+            integer.compare(expected, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            expected.compare(integer, NumericComparisonPolicy::Approximate),
+            Some(Ordering::Equal)
+        );
+    }
+
+    for scale in -5_i64..=0 {
+        let decimal = BigDecimal::new(BigInt::from(1_234_567_u32), scale);
+        let exact_integer =
+            BigInt::from(1_234_567_u32) * BigInt::from(10_u8).pow(scale.unsigned_abs() as u32);
+        let projected = exact_integer.to_f64().expect("fixture is finite");
+        assert_eq!(
+            NumberRef::from(&decimal).compare(
+                NumberRef::from(projected),
+                NumericComparisonPolicy::Approximate
+            ),
+            Some(Ordering::Equal),
+            "scale {scale}"
+        );
+    }
+    let equivalent_scale_one = BigDecimal::new(BigInt::from(10_u8), 1);
+    assert_eq!(
+        NumberRef::from(&equivalent_scale_one).compare(
+            NumberRef::from(1.0_f64),
+            NumericComparisonPolicy::Approximate
+        ),
+        Some(Ordering::Equal)
+    );
 }
 
 /// Covers exact decimal comparisons on both sides of the materialization

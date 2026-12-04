@@ -20,6 +20,8 @@ use crate::converter::DataConversionError;
 use crate::converter::FloatRoundingPolicy;
 use crate::converter::InvalidValueReason;
 use crate::datatype::DataType;
+#[cfg(feature = "big-integer")]
+use crate::numeric::bigint_to_f64_nearest_even;
 
 /// Converts an integer to a float under an explicit rounding policy.
 ///
@@ -50,7 +52,7 @@ pub(super) fn bigint_to_f64(
     from: DataType,
     to: DataType,
 ) -> Result<f64, DataConversionError> {
-    let converted = value.to_f64().unwrap_or(f64::INFINITY);
+    let converted = bigint_to_f64_nearest_even(value).unwrap_or(f64::INFINITY);
     if !converted.is_finite() {
         return Err(DataConversionError::invalid(from, to, InvalidValueReason::OutOfRange));
     }
@@ -89,6 +91,9 @@ pub(super) fn bigint_to_f32(
     from: DataType,
     to: DataType,
 ) -> Result<f32, DataConversionError> {
+    if value.bits() > 128 {
+        return Err(DataConversionError::invalid(from, to, InvalidValueReason::OutOfRange));
+    }
     let converted = value.to_f32().unwrap_or(f32::INFINITY);
     if !converted.is_finite() {
         return Err(DataConversionError::invalid(from, to, InvalidValueReason::OutOfRange));

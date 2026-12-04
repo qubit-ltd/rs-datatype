@@ -9,6 +9,8 @@
 
 #[cfg(feature = "big-integer")]
 mod big_integer_float;
+#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+mod big_integer_float_projection;
 #[cfg(feature = "big-integer")]
 mod exact_rational;
 mod fixed_numeric;
@@ -16,6 +18,8 @@ mod number_repr;
 
 #[cfg(feature = "big-integer")]
 pub(in crate::numeric) use big_integer_float::compare_big_integer_float;
+#[cfg(any(feature = "big-integer", feature = "big-decimal"))]
+pub(crate) use big_integer_float_projection::bigint_to_f64_nearest_even;
 #[cfg(feature = "big-integer")]
 pub(in crate::numeric) use exact_rational::f32_rational;
 #[cfg(feature = "big-integer")]
