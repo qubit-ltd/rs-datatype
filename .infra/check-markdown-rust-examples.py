@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ except ModuleNotFoundError:  # pragma: no cover - fail closed on older Python.
 
 MARKER_PREFIX = "<!-- rust-example-test: "
 MARKER_SUFFIX = " -->"
+REQUIRED_ORACLE_TOOLCHAIN = "1.94.0"
 DOCUMENTS = (
     "README.md",
     "README.zh_CN.md",
@@ -51,6 +53,72 @@ EXAMPLES = {
 
 class CheckError(Exception):
     pass
+
+
+def _toolchain_command(tool: str, *arguments: str) -> list[str]:
+    """Run a tool from the repository's pinned toolchain, independent of cwd."""
+    return ["rustup", "run", REQUIRED_ORACLE_TOOLCHAIN, tool, *arguments]
+
+
+def _oracle_environment() -> dict[str, str]:
+    """Select the pinned toolchain for rustup proxies invoked by Cargo."""
+    env = os.environ.copy()
+    env["RUSTUP_TOOLCHAIN"] = REQUIRED_ORACLE_TOOLCHAIN
+    env.pop("RUSTC", None)
+    return env
+
+
+def _validate_oracle_toolchain(env: dict[str, str]) -> tuple[str, str]:
+    """Require the pinned rustc and Cargo versions and return host/version."""
+    if shutil.which("rustup") is None:
+        raise CheckError(
+            f"required Rust/Cargo toolchain {REQUIRED_ORACLE_TOOLCHAIN} is unavailable: rustup is not on PATH"
+        )
+    try:
+        rustc_info = subprocess.run(
+            _toolchain_command("rustc", "-vV"), env=env, text=True, capture_output=True
+        )
+    except OSError as error:
+        raise CheckError(
+            f"required Rust toolchain {REQUIRED_ORACLE_TOOLCHAIN} is unavailable: {error}"
+        ) from error
+    if rustc_info.returncode:
+        detail = rustc_info.stderr.strip() or rustc_info.stdout.strip()
+        raise CheckError(
+            f"required Rust toolchain {REQUIRED_ORACLE_TOOLCHAIN} is unavailable: {detail}"
+        )
+    rustc_version = rustc_info.stdout.splitlines()[0] if rustc_info.stdout.splitlines() else ""
+    if rustc_version.split()[:2] != ["rustc", REQUIRED_ORACLE_TOOLCHAIN]:
+        raise CheckError(
+            f"required rustc {REQUIRED_ORACLE_TOOLCHAIN}, but oracle reported {rustc_version or 'no version'}"
+        )
+    host = next(
+        (line.removeprefix("host: ") for line in rustc_info.stdout.splitlines() if line.startswith("host: ")),
+        None,
+    )
+    if host is None:
+        raise CheckError("pinned rustc did not report a host triple")
+
+    try:
+        cargo_version = subprocess.run(
+            _toolchain_command("cargo", "--version"), env=env, text=True, capture_output=True
+        )
+    except OSError as error:
+        raise CheckError(
+            f"required Cargo toolchain {REQUIRED_ORACLE_TOOLCHAIN} is unavailable: {error}"
+        ) from error
+    if cargo_version.returncode:
+        detail = cargo_version.stderr.strip() or cargo_version.stdout.strip()
+        raise CheckError(
+            f"required Cargo toolchain {REQUIRED_ORACLE_TOOLCHAIN} is unavailable: {detail}"
+        )
+    reported_cargo_version = cargo_version.stdout.strip()
+    if reported_cargo_version.split()[:2] != ["cargo", REQUIRED_ORACLE_TOOLCHAIN]:
+        raise CheckError(
+            f"required Cargo {REQUIRED_ORACLE_TOOLCHAIN}, but oracle reported "
+            f"{reported_cargo_version or 'no version'}"
+        )
+    return host, reported_cargo_version
 
 
 def _config_target_entries(
@@ -210,17 +278,10 @@ def config_self_test() -> None:
 
         # Exercise the merge contract against Cargo itself from outside the
         # repository, so these fixtures run as part of the normal project hook.
-        rustc = shlex.split(os.environ.get("RUSTC", "rustc"))
-        rustc_info = subprocess.run([*rustc, "-vV"], text=True, capture_output=True)
-        if rustc_info.returncode:
-            raise CheckError("cannot identify Cargo oracle host: " + rustc_info.stderr.strip())
-        host = next((line.removeprefix("host: ") for line in rustc_info.stdout.splitlines() if line.startswith("host: ")), None)
-        if host is None:
-            raise CheckError("selected rustc did not report a host triple")
-        cargo_version = subprocess.run(["cargo", "--version"], text=True, capture_output=True)
-        if cargo_version.returncode:
-            raise CheckError("cannot identify Cargo oracle version: " + cargo_version.stderr.strip())
-        print(f"Cargo config oracle: {cargo_version.stdout.strip()}")
+        oracle_env = _oracle_environment()
+        host, cargo_version = _validate_oracle_toolchain(oracle_env)
+        cargo_command = _toolchain_command("cargo")
+        print(f"Cargo config oracle: {cargo_version}")
 
         oracle_root = root / "oracle"
         (oracle_root / "src").mkdir(parents=True)
@@ -232,11 +293,10 @@ def config_self_test() -> None:
             encoding="utf-8",
         )
         (oracle_root / "src/main.rs").write_text("fn main() {}\n", encoding="utf-8")
-        oracle_env = os.environ.copy()
         oracle_env["CARGO_HOME"] = str(oracle_home)
         oracle_env.pop("CARGO_BUILD_TARGET", None)
         lock = subprocess.run(
-            ["cargo", "generate-lockfile", "--offline", "--manifest-path", str(oracle_root / "Cargo.toml")],
+            [*cargo_command, "generate-lockfile", "--offline", "--manifest-path", str(oracle_root / "Cargo.toml")],
             cwd=oracle_root, env=oracle_env, text=True, capture_output=True,
         )
         if lock.returncode:
@@ -244,7 +304,7 @@ def config_self_test() -> None:
 
         def cargo_oracle(label: str, env: dict[str, str], native: bool, expect_merge_error: bool = False) -> None:
             metadata = subprocess.run(
-                ["cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(oracle_root / "Cargo.toml")],
+                [*cargo_command, "metadata", "--locked", "--format-version", "1", "--manifest-path", str(oracle_root / "Cargo.toml")],
                 cwd=oracle_root, env=env, text=True, capture_output=True,
             )
             diagnostics = metadata.stderr
@@ -252,7 +312,7 @@ def config_self_test() -> None:
                 if metadata.returncode == 0 or "failed to merge key `target`" not in diagnostics:
                     raise CheckError(f"Cargo metadata did not diagnose {label}: {diagnostics.strip()}")
                 native_check = subprocess.run(
-                    ["cargo", "check", "--locked", "--manifest-path", str(oracle_root / "Cargo.toml"), "--target", host],
+                    [*cargo_command, "check", "--locked", "--manifest-path", str(oracle_root / "Cargo.toml"), "--target", host],
                     cwd=oracle_root, env=env, text=True, capture_output=True,
                 )
                 if native_check.returncode == 0 or "failed to merge key `target`" not in native_check.stderr:
@@ -262,7 +322,7 @@ def config_self_test() -> None:
                 raise CheckError(f"Cargo metadata rejected legal config {label}: {metadata.stderr.strip()}")
             if native:
                 native_check = subprocess.run(
-                    ["cargo", "check", "--locked", "--manifest-path", str(oracle_root / "Cargo.toml"), "--target", host],
+                    [*cargo_command, "check", "--locked", "--manifest-path", str(oracle_root / "Cargo.toml"), "--target", host],
                     cwd=oracle_root, env=env, text=True, capture_output=True,
                 )
                 if native_check.returncode:
@@ -398,6 +458,9 @@ def mirror_dependency_paths(
 
 def manifest_self_test() -> None:
     """Prove relative candidate dependencies survive an external package mirror."""
+    oracle_env = _oracle_environment()
+    _validate_oracle_toolchain(oracle_env)
+    cargo_command = _toolchain_command("cargo")
     with tempfile.TemporaryDirectory(prefix="markdown-cargo-path-fixture-") as directory:
         root = Path(directory)
         candidate = root / "candidate"
@@ -425,8 +488,8 @@ def manifest_self_test() -> None:
         )
         (candidate / "src/lib.rs").write_text("pub fn use_dependency() { candidate_dependency::value(); }\n", encoding="utf-8")
         metadata = subprocess.run(
-            ["cargo", "metadata", "--offline", "--format-version", "1", "--manifest-path", str(candidate_manifest)],
-            cwd=candidate, text=True, capture_output=True,
+            [*cargo_command, "metadata", "--offline", "--format-version", "1", "--manifest-path", str(candidate_manifest)],
+            cwd=candidate, env=oracle_env, text=True, capture_output=True,
         )
         if metadata.returncode:
             raise CheckError("relative-path candidate fixture metadata failed: " + metadata.stderr.strip())
@@ -439,8 +502,8 @@ def manifest_self_test() -> None:
         (mirror / "src/lib.rs").write_text("pub fn use_dependency() { candidate_dependency::value(); }\n", encoding="utf-8")
         (mirror / "Cargo.lock").write_bytes((candidate / "Cargo.lock").read_bytes())
         mirrored_metadata = subprocess.run(
-            ["cargo", "metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", str(mirror_manifest)],
-            cwd=candidate, text=True, capture_output=True,
+            [*cargo_command, "metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", str(mirror_manifest)],
+            cwd=candidate, env=oracle_env, text=True, capture_output=True,
         )
         if mirrored_metadata.returncode:
             raise CheckError("mirrored relative-path fixture metadata failed: " + mirrored_metadata.stderr.strip())
