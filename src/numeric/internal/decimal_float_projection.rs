@@ -56,7 +56,7 @@ pub(crate) fn decimal_to_f64_projection(coefficient: &BigInt, scale: i64) -> Opt
     } else if scale < 0 {
         coefficient_bits - 1 - 3 * scale >= 1024
     } else {
-        coefficient_bits - 1 >= 1024
+        coefficient_bits > 1024
     };
     if certainly_overflows {
         return None;

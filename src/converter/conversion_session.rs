@@ -24,9 +24,9 @@ use qubit_budget::json::JsonValueTransaction;
 #[cfg(feature = "json")]
 use qubit_json::decode::JsonDecoder;
 #[cfg(feature = "json")]
-use qubit_json::value::SafeJsonValue;
-#[cfg(feature = "json")]
 use qubit_json::encode::JsonEncoder;
+#[cfg(feature = "json")]
+use qubit_json::value::SafeJsonValue;
 #[cfg(feature = "json")]
 use qubit_json::value::traverse::JsonTreeReader;
 #[cfg(feature = "json")]
@@ -408,6 +408,12 @@ impl<'a> ConversionSession<'a> {
     }
 
     /// Decodes a JSON value with literal keys and last-value-wins duplicates.
+    ///
+    /// # Parameters
+    ///
+    /// * `from` - Source datatype used to identify decoding errors.
+    /// * `to` - Target datatype used to identify decoding errors.
+    /// * `input` - UTF-8 JSON bytes to decode.
     #[cfg(feature = "json")]
     pub(crate) fn decode_json_value(
         &mut self,

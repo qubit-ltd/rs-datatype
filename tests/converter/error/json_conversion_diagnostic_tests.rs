@@ -74,7 +74,9 @@ fn test_json_conversion_diagnostic_distinguishes_numeric_range() {
         assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
         assert_eq!(
             error.reason(),
-            Some(&InvalidValueReason::Deserialization { format: DataFormat::Json })
+            Some(&InvalidValueReason::Deserialization {
+                format: DataFormat::Json
+            })
         );
     }
 
@@ -85,7 +87,10 @@ fn test_json_conversion_diagnostic_distinguishes_numeric_range() {
     let syntax = DataConverter::from("1e+")
         .to::<Value>()
         .expect_err("malformed exponent is syntax failure");
-    assert_eq!(syntax.json_diagnostic().unwrap().category(), JsonConversionErrorCategory::InvalidJson);
+    assert_eq!(
+        syntax.json_diagnostic().unwrap().category(),
+        JsonConversionErrorCategory::InvalidJson
+    );
 }
 
 #[test]
@@ -103,7 +108,9 @@ fn test_materialized_out_of_range_number_keeps_identity_but_not_text_encoding() 
     assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
     assert_eq!(
         error.reason(),
-        Some(&InvalidValueReason::Serialization { format: DataFormat::Json })
+        Some(&InvalidValueReason::Serialization {
+            format: DataFormat::Json
+        })
     );
 }
 

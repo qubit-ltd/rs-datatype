@@ -222,11 +222,10 @@ fn test_json_text_preserves_literal_protocol_keys_and_round_trips() {
         "nested": {"$serde_json::private::Number": "literal", "extra": true},
         "duplicate": 2
     });
-    let borrowed = DataConverter::from(text)
-        .to_in::<serde_json::Value>(&mut ConversionSession::new(
-            &ConversionPolicy::strict(),
-            &ConversionLimits::default(),
-        ));
+    let borrowed = DataConverter::from(text).to_in::<serde_json::Value>(&mut ConversionSession::new(
+        &ConversionPolicy::strict(),
+        &ConversionLimits::default(),
+    ));
     assert_eq!(borrowed.expect("literal protocol-shaped members decode"), expected);
 
     let policy = ConversionPolicy::strict();
@@ -262,8 +261,12 @@ fn test_json_text_preserves_in_domain_arbitrary_precision_number() {
         .to::<serde_json::Value>()
         .expect("the strict in-domain decimal token materializes");
     assert_eq!(decoded, parser_probe);
-    if parser_probe["amount"].to_string() == "12345678901234567890.12345678901234567890" {
-        assert_eq!(decoded["amount"].to_string(), "12345678901234567890.12345678901234567890");
+    let parser_probe_number = parser_probe["amount"].to_string();
+    if parser_probe_number.as_str() == "12345678901234567890.12345678901234567890" {
+        assert_eq!(
+            decoded["amount"].to_string(),
+            "12345678901234567890.12345678901234567890"
+        );
     }
 }
 
@@ -538,9 +541,12 @@ fn test_json_depth_boundaries_distinguish_structure_and_text_deserializer() {
                 assert_eq!(consuming_session.structured_nodes_used(), 0);
             } else {
                 let mut builtin_session = ConversionSession::new(&policy, limits);
-                assert!(DataConverter::from(text_129.as_str())
-                    .to_in::<serde_json::Value>(&mut builtin_session)
-                    .is_ok(), "the last-wins backend follows the relaxed structural depth limit");
+                assert!(
+                    DataConverter::from(text_129.as_str())
+                        .to_in::<serde_json::Value>(&mut builtin_session)
+                        .is_ok(),
+                    "the last-wins backend follows the relaxed structural depth limit"
+                );
                 let mut session = ConversionSession::new(&policy, limits);
                 let error = DataConverter::from(text_129.as_str())
                     .to_in::<DecodeJsonTarget>(&mut session)

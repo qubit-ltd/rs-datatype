@@ -50,7 +50,7 @@
 //! written and keeps the last value for duplicate keys, including protocol
 //! names such as `$serde_json::private::Number`. This behavior is limited to
 //! that built-in materialization path. Generic
-//! [`AdmittedConversion::decode_json`] uses the requested type's Serde
+//! `AdmittedConversion::decode_json` uses the requested type's Serde
 //! implementation; `StringMap` uses its duplicate-rejecting visitor. JSON
 //! integer or float tokens outside the supported `serde_json::Number` domain
 //! receive the value-free `NumberOutOfRange` diagnostic. The strict numeric

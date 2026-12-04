@@ -505,7 +505,8 @@ fn test_text_json_literal_keys_survive_same_descriptor_value_delegation() {
     assert_eq!(session.structured_payload_bytes_used(), 74);
 }
 
-/// A successful built-in decode remains charged when its delegating target fails.
+/// A successful built-in decode remains charged when its delegating target
+/// fails.
 #[cfg(feature = "json")]
 #[test]
 fn test_successful_builtin_json_decode_keeps_charges_after_target_failure() {

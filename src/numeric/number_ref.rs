@@ -773,9 +773,7 @@ impl<'a> NumberRef<'a> {
                 // Preserve the existing guard against unsafe scale arithmetic.
                 let max_scale_reduction = i64::try_from(coefficient.bits()).ok()?;
                 scale.checked_sub(max_scale_reduction)?;
-                if scale < 0
-                    && i128::from(coefficient.bits()) - 1 - 3 * i128::from(scale) >= 1024
-                {
+                if scale < 0 && i128::from(coefficient.bits()) - 1 - 3 * i128::from(scale) >= 1024 {
                     return None;
                 }
                 if scale < 0 && !coefficient.is_zero() {

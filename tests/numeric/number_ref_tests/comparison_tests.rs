@@ -500,9 +500,8 @@ fn test_number_ref_approximate_decimal_projection_midpoints_and_neighbors() {
 #[cfg(feature = "big-decimal")]
 #[test]
 fn test_number_ref_approximate_decimal_projection_ulp_and_underflow() {
-    let one_plus_ulp =
-        BigDecimal::from_str("1.0000000000000002220446049250313080847263336181640625")
-            .expect("exact one-plus-ULP decimal");
+    let one_plus_ulp = BigDecimal::from_str("1.0000000000000002220446049250313080847263336181640625")
+        .expect("exact one-plus-ULP decimal");
     let expected = NumberRef::from(f64::from_bits(0x3ff0_0000_0000_0001));
     let one_plus_ulp = NumberRef::from(&one_plus_ulp);
     assert_eq!(
@@ -514,9 +513,7 @@ fn test_number_ref_approximate_decimal_projection_ulp_and_underflow() {
         Some(Ordering::Equal)
     );
 
-    let n = (BigInt::from(1_u8) << 200_usize)
-        + (BigInt::from(1_u8) << 147_usize)
-        + BigInt::from(1_u8);
+    let n = (BigInt::from(1_u8) << 200_usize) + (BigInt::from(1_u8) << 147_usize) + BigInt::from(1_u8);
     let integer_scale = BigDecimal::new(n.clone(), 0);
     let positive_scale = BigDecimal::new(10 * n, 1);
     assert_eq!(integer_scale, positive_scale);

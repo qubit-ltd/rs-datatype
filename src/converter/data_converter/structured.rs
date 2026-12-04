@@ -36,6 +36,14 @@ use crate::converter::StructuredConversionLimits;
 use crate::datatype::DataType;
 
 /// Copies only the populated string-map entries, ignoring spare hash capacity.
+///
+/// # Parameters
+///
+/// * `value` - Map whose populated key-value pairs are copied.
+///
+/// # Returns
+///
+/// A new map containing the same entries with capacity based on its length.
 fn clone_string_map(value: &HashMap<String, String>) -> HashMap<String, String> {
     let mut result = HashMap::with_capacity(value.len());
     for (key, entry_value) in value {
@@ -106,10 +114,7 @@ fn account_string_map_entries<'a>(
     canonical_prefix: impl FnOnce() -> CanonicalStringMapPrefix<'a>,
     canonical_suffix: impl FnOnce(
         &str,
-        &mut dyn FnMut(
-            &'a String,
-            &'a String,
-        ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
+        &mut dyn FnMut(&'a String, &'a String) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
     ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>>,
     session: &mut ConversionSession<'_>,
 ) -> Result<(), MeasuredBudgetError<ConversionResource, u64>> {
@@ -232,9 +237,7 @@ pub(super) fn check_structured_text_limit(
 ) -> Result<(), DataConversionError> {
     limits.text().check(value).map_err(|error| match error {
         MeasuredBudgetError::Budget(error) => DataConversionError::limit_exceeded(from, to, error),
-        MeasuredBudgetError::Quantity { resource, source } => {
-            DataConversionError::quantity(from, to, resource, source)
-        }
+        MeasuredBudgetError::Quantity { resource, source } => DataConversionError::quantity(from, to, resource, source),
     })
 }
 
@@ -314,20 +317,11 @@ impl BuiltinDataConversionTarget for Value {
         let policy = context.policy();
         let limits = context.limits();
         match source {
-            DataConverter::Json(Cow::Borrowed(value)) => {
-                Ok(SafeJsonValue::copy_from(value).into_value())
-            }
-            DataConverter::Json(Cow::Owned(value)) => {
-                Ok(SafeJsonValue::copy_from(value).into_value())
-            }
+            DataConverter::Json(Cow::Borrowed(value)) => Ok(SafeJsonValue::copy_from(value).into_value()),
+            DataConverter::Json(Cow::Owned(value)) => Ok(SafeJsonValue::copy_from(value).into_value()),
             DataConverter::String(value) => {
                 let value = normalize(value, policy, DataType::Json)?;
-                check_structured_text_limit(
-                    value,
-                    source.data_type(),
-                    DataType::Json,
-                    limits.structured(),
-                )?;
+                check_structured_text_limit(value, source.data_type(), DataType::Json, limits.structured())?;
                 let decoded = context.decode_json_value(value.as_bytes())?;
                 Ok(decoded)
             }
@@ -359,9 +353,7 @@ impl BuiltinDataConversionTarget for Value {
         context: &mut ConversionContext<'_, '_>,
     ) -> Result<Self, DataConversionError> {
         match source {
-            DataConverter::Json(Cow::Borrowed(value)) => {
-                Ok(SafeJsonValue::copy_from(value).into_value())
-            }
+            DataConverter::Json(Cow::Borrowed(value)) => Ok(SafeJsonValue::copy_from(value).into_value()),
             DataConverter::Json(Cow::Owned(value)) => Ok(value),
             DataConverter::StringMap(Cow::Borrowed(value)) => Ok(string_map_to_json(value)),
             DataConverter::StringMap(Cow::Owned(value)) => Ok(string_map_into_json(value)),
@@ -403,12 +395,7 @@ impl BuiltinDataConversionTarget for HashMap<String, String> {
             #[cfg(feature = "json")]
             DataConverter::String(value) => {
                 let value = normalize(value, policy, DataType::StringMap)?;
-                check_structured_text_limit(
-                    value,
-                    source.data_type(),
-                    DataType::StringMap,
-                    limits.structured(),
-                )?;
+                check_structured_text_limit(value, source.data_type(), DataType::StringMap, limits.structured())?;
                 let decoded = context.decode_json_seed(StringMapVisitor, value.as_bytes())?;
                 Ok(decoded)
             }
@@ -438,7 +425,7 @@ impl BuiltinDataConversionTarget for HashMap<String, String> {
         context: &mut ConversionContext<'_, '_>,
     ) -> Result<Self, DataConversionError> {
         match source {
-            DataConverter::StringMap(Cow::Borrowed(value)) => Ok(clone_string_map(&value)),
+            DataConverter::StringMap(Cow::Borrowed(value)) => Ok(clone_string_map(value)),
             DataConverter::StringMap(Cow::Owned(value)) => Ok(value),
             source => Self::convert_from(&source, context),
         }
@@ -454,6 +441,7 @@ mod tests {
     use crate::converter::ConversionResource;
     use crate::converter::ConversionSession;
     use crate::converter::data_converter::internal::canonical_string_map_prefix;
+    use crate::converter::data_converter::internal::visit_canonical_string_map_after;
 
     /// Confirms caller iteration order cannot change canonical replay details.
     #[test]
@@ -462,10 +450,7 @@ mod tests {
             (String::from("a"), String::from("short")),
             (String::from("bbb"), String::from("longer")),
         ];
-        let forward = entries
-            .iter()
-            .map(|(key, value)| (key, value))
-            .collect::<Vec<_>>();
+        let forward = entries.iter().map(|(key, value)| (key, value)).collect::<Vec<_>>();
         let reverse = forward.iter().rev().copied().collect::<Vec<_>>();
         let limits = ConversionLimits::builder()
             .operation_limits(
@@ -485,10 +470,7 @@ mod tests {
                 || canonical_string_map_prefix(entries.iter().map(|(key, value)| (key, value))),
                 |last_key, visit| {
                     visit_canonical_string_map_after(
-                        entries
-                            .iter()
-                            .map(|(key, value)| (key, value))
-                            .collect::<Vec<_>>(),
+                        entries.iter().map(|(key, value)| (key, value)).collect::<Vec<_>>(),
                         last_key,
                         visit,
                     )
@@ -501,10 +483,7 @@ mod tests {
             assert_eq!(session.structured_payload_bytes_used(), 0);
             (
                 *error.resource(),
-                error
-                    .budget_error()
-                    .expect("budget error")
-                    .configured_limit(),
+                error.budget_error().expect("budget error").configured_limit(),
                 error.budget_error().expect("budget error").requested(),
                 error.budget_error().expect("budget error").remaining(),
             )
@@ -512,12 +491,7 @@ mod tests {
 
         let forward_error = measure(forward);
         let reverse_error = measure(reverse);
-        let expected = (
-            ConversionResource::StructuredPayloadBytes,
-            4,
-            Some(5),
-            Some(3),
-        );
+        let expected = (ConversionResource::StructuredPayloadBytes, 4, Some(5), Some(3));
         assert_eq!(forward_error, expected);
         assert_eq!(reverse_error, expected);
     }

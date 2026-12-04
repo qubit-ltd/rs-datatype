@@ -136,11 +136,7 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     let owned_source = source.clone();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_map_entries(u64::MAX)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_map_entries(u64::MAX).build())
         .operation_limits(
             qubit_datatype::ConversionOperationLimits::builder()
                 .max_structured_nodes(2)
@@ -195,10 +191,7 @@ fn assert_first_map_entry_rejection_is_small(size: usize, empty_key: bool, targe
     assert_eq!(error.requested(), Some(1));
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    assert_eq!(
-        large_allocations, 0,
-        "unexpected structured replay allocation count"
-    );
+    assert_eq!(large_allocations, 0, "unexpected structured replay allocation count");
 }
 
 #[test]
@@ -239,10 +232,7 @@ fn test_string_map_budget_rejection_keeps_canonical_suffix_priority() {
             .to_in::<HashMap<String, String>>(&mut session)
             .expect_err("the ninth canonical entry exceeds the payload budget");
 
-        assert_eq!(
-            error.resource(),
-            Some(ConversionResource::StructuredPayloadBytes)
-        );
+        assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
         assert_eq!(error.requested(), Some(6));
         assert_eq!(error.remaining(), Some(0));
         assert_eq!(session.structured_nodes_used(), 0);
@@ -284,10 +274,7 @@ fn assert_output_budget_rejection_is_bounded(size: usize, mode: u8) {
     assert_eq!(session.output_bytes_used(), 0);
     assert_eq!(session.structured_nodes_used(), 0);
     assert_eq!(session.structured_payload_bytes_used(), 0);
-    assert_eq!(
-        large_allocations, 0,
-        "unexpected allocation of at least 4 KiB"
-    );
+    assert_eq!(large_allocations, 0, "unexpected allocation of at least 4 KiB");
 }
 
 #[test]
@@ -390,11 +377,7 @@ fn assert_large_map_is_rejected_without_large_allocation(limit: u64) {
         .collect::<HashMap<_, _>>();
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
-        .structured_limits(
-            StructuredConversionLimits::builder()
-                .max_map_entries(limit)
-                .build(),
-        )
+        .structured_limits(StructuredConversionLimits::builder().max_map_entries(limit).build())
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
     let tracking = AllocationTracking::start();
@@ -435,10 +418,7 @@ fn test_late_canonical_rejections_use_bounded_windows_for_large_maps() {
     assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
     assert_eq!(error.requested(), Some(1));
     assert_eq!(error.remaining(), Some(0));
-    assert_eq!(
-        large_allocations, 0,
-        "canonical replay allocated a full suffix"
-    );
+    assert_eq!(large_allocations, 0, "canonical replay allocated a full suffix");
 
     let payload_limits = ConversionLimits::builder()
         .operation_limits(
@@ -453,16 +433,10 @@ fn test_late_canonical_rejections_use_bounded_windows_for_large_maps() {
         .to_in::<HashMap<String, String>>(&mut session)
         .expect_err("the ninth canonical value exceeds the payload limit");
     let large_allocations = tracking.finish();
-    assert_eq!(
-        error.resource(),
-        Some(ConversionResource::StructuredPayloadBytes)
-    );
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredPayloadBytes));
     assert_eq!(error.requested(), Some(1));
     assert_eq!(error.remaining(), Some(0));
-    assert_eq!(
-        large_allocations, 0,
-        "canonical replay allocated a full suffix"
-    );
+    assert_eq!(large_allocations, 0, "canonical replay allocated a full suffix");
 
     let output_limits = ConversionLimits::builder()
         .operation_limits(
@@ -480,10 +454,7 @@ fn test_late_canonical_rejections_use_bounded_windows_for_large_maps() {
     assert_eq!(error.resource(), Some(ConversionResource::OutputBytes));
     assert_eq!(error.requested(), Some(129));
     assert_eq!(error.remaining(), Some(128));
-    assert_eq!(
-        large_allocations, 0,
-        "canonical serialization allocated a full suffix"
-    );
+    assert_eq!(large_allocations, 0, "canonical serialization allocated a full suffix");
 }
 
 #[test]
@@ -509,10 +480,7 @@ fn test_large_string_map_output_is_canonical_when_the_limit_allows_success() {
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
 
-    assert_eq!(
-        DataConverter::from(&source).to_in::<String>(&mut session),
-        Ok(expected)
-    );
+    assert_eq!(DataConverter::from(&source).to_in::<String>(&mut session), Ok(expected));
 }
 
 #[test]
@@ -544,10 +512,7 @@ fn test_borrowed_sparse_string_map_materialization_ignores_spare_capacity() {
         .expect("borrowed target conversion should copy the populated entry");
     let allocations = tracking.finish();
     assert_eq!(copied, source);
-    assert_eq!(
-        allocations, 0,
-        "borrowed target conversion used a large-capacity clone"
-    );
+    assert_eq!(allocations, 0, "borrowed target conversion used a large-capacity clone");
     assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
 
     let mut session = ConversionSession::new(&policy, &limits);
@@ -557,10 +522,7 @@ fn test_borrowed_sparse_string_map_materialization_ignores_spare_capacity() {
         .expect("a sparse borrowed map should materialize as JSON");
     let allocations = tracking.finish();
     assert_eq!(json["key"], "value");
-    assert_eq!(
-        allocations, 0,
-        "StringMap to JSON cloned the full source map"
-    );
+    assert_eq!(allocations, 0, "StringMap to JSON cloned the full source map");
     assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
 
     let mut session = ConversionSession::new(&policy, &limits);
@@ -570,10 +532,7 @@ fn test_borrowed_sparse_string_map_materialization_ignores_spare_capacity() {
         .expect("borrowed consumed conversion should materialize as JSON");
     let allocations = tracking.finish();
     assert_eq!(json["key"], "value");
-    assert_eq!(
-        allocations, 0,
-        "borrowed consumed conversion cloned the full map"
-    );
+    assert_eq!(allocations, 0, "borrowed consumed conversion cloned the full map");
     assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
 
     let mut session = ConversionSession::new(&policy, &limits);
@@ -583,10 +542,7 @@ fn test_borrowed_sparse_string_map_materialization_ignores_spare_capacity() {
         .expect("owned target conversion should transfer its map");
     let allocations = tracking.finish();
     assert_eq!(reused.len(), 1);
-    assert_eq!(
-        allocations, 0,
-        "owned map conversion unexpectedly allocated"
-    );
+    assert_eq!(allocations, 0, "owned map conversion unexpectedly allocated");
     assert_eq!(LAST_MAX_ALLOCATION.with(Cell::get), 0);
 }
 
@@ -594,10 +550,7 @@ fn test_borrowed_sparse_string_map_materialization_ignores_spare_capacity() {
 fn test_borrowed_nested_json_materialization_uses_effective_entries() {
     let mut outer = serde_json::Map::with_capacity(65_536);
     let mut inner = serde_json::Map::with_capacity(65_536);
-    inner.insert(
-        "number".to_owned(),
-        serde_json::json!(12345678901234567890_u64),
-    );
+    inner.insert("number".to_owned(), serde_json::json!(12345678901234567890_u64));
     outer.insert("nested".to_owned(), serde_json::Value::Object(inner));
     let source = serde_json::Value::Object(outer);
     let policy = ConversionPolicy::default();
@@ -614,10 +567,7 @@ fn test_borrowed_nested_json_materialization_uses_effective_entries() {
         .expect("the small nested JSON tree is within default limits");
         let allocations = tracking.finish();
         assert_eq!(copied, source);
-        assert_eq!(
-            allocations, 0,
-            "JSON copy allocated using spare object capacity"
-        );
+        assert_eq!(allocations, 0, "JSON copy allocated using spare object capacity");
         assert!(LAST_MAX_ALLOCATION.with(Cell::get) < 4 * 1024);
     }
 }
@@ -637,21 +587,14 @@ fn test_deep_json_conversion_and_teardown_on_one_mib_stack_subprocess() {
                     let mut source = serde_json::Value::Null;
                     for index in 0..3_999 {
                         source = if object_layer {
-                            serde_json::Value::Object(serde_json::Map::from_iter([(
-                                format!("k{index}"),
-                                source,
-                            )]))
+                            serde_json::Value::Object(serde_json::Map::from_iter([(format!("k{index}"), source)]))
                         } else {
                             serde_json::Value::Array(vec![source])
                         };
                     }
                     let source = SafeJsonValue::new(source);
                     let limits = ConversionLimits::builder()
-                        .structured_limits(
-                            StructuredConversionLimits::builder()
-                                .max_depth(4_000)
-                                .build(),
-                        )
+                        .structured_limits(StructuredConversionLimits::builder().max_depth(4_000).build())
                         .build();
                     let policy = ConversionPolicy::default();
                     let mut session = ConversionSession::new(&policy, &limits);
@@ -677,8 +620,5 @@ fn test_deep_json_conversion_and_teardown_on_one_mib_stack_subprocess() {
         .env(CHILD_MARKER, "1")
         .status()
         .expect("deep conversion subprocess should start");
-    assert!(
-        status.success(),
-        "bounded-stack conversion subprocess failed: {status}"
-    );
+    assert!(status.success(), "bounded-stack conversion subprocess failed: {status}");
 }

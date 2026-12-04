@@ -116,6 +116,10 @@ impl<'session, 'policy> ConversionContext<'session, 'policy> {
     }
 
     /// Decodes a JSON value with literal keys and last-value-wins duplicates.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - UTF-8 JSON bytes to decode under the shared budget.
     #[cfg(feature = "json")]
     #[inline]
     pub(crate) fn decode_json_value(&mut self, input: &[u8]) -> Result<Value, DataConversionError> {

@@ -26,6 +26,25 @@ const CANONICAL_PREFIX_CAPACITY: usize = 8;
 /// not already been visited. This keeps early rejection memory proportional
 /// to the reached prefix while limiting full traversal to logarithmically many
 /// scans for successful large maps.
+///
+/// # Type Parameters
+///
+/// * `E` - Error returned by the visitor when processing an entry fails.
+///
+/// # Parameters
+///
+/// * `entries` - Cloneable borrowed map iterator rescanned for successive
+///   windows.
+/// * `last_key` - Exclusive lower bound for keys already processed.
+/// * `visit` - Callback invoked for each selected entry in ascending key order.
+///
+/// # Returns
+///
+/// Returns `Ok(())` after every entry above `last_key` is visited.
+///
+/// # Errors
+///
+/// Returns the error produced by `visit` when processing an entry fails.
 pub(in crate::converter::data_converter) fn visit_canonical_string_map_after<'a, E>(
     entries: impl IntoIterator<Item = (&'a String, &'a String)> + Clone,
     last_key: &str,
@@ -73,9 +92,7 @@ pub(in crate::converter::data_converter) struct CanonicalStringMapPrefix<'a> {
 
 impl<'a> CanonicalStringMapPrefix<'a> {
     /// Returns the ordered prefix entries.
-    pub(in crate::converter::data_converter) fn iter(
-        &self,
-    ) -> impl Iterator<Item = (&'a String, &'a String)> + '_ {
+    pub(in crate::converter::data_converter) fn iter(&self) -> impl Iterator<Item = (&'a String, &'a String)> + '_ {
         self.entries[..self.len].iter().flatten().copied()
     }
 
@@ -119,8 +136,8 @@ pub(in crate::converter::data_converter) fn canonical_string_map_prefix<'a>(
         len: 0,
     };
     for (key, value) in entries {
-        let insertion = prefix.entries[..prefix.len]
-            .partition_point(|entry| entry.is_some_and(|(existing, _)| existing < key));
+        let insertion =
+            prefix.entries[..prefix.len].partition_point(|entry| entry.is_some_and(|(existing, _)| existing < key));
         if prefix.is_full() && insertion == prefix.len {
             continue;
         }
