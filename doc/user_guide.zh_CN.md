@@ -16,7 +16,11 @@
 默认 feature 提供 `DataType`、`DataTypeOf`、`NumberRef` 和数值比较。启用 `duration`
 可使用 Duration 文本与 Serde 适配器；启用 `converter` 可进行运行时转换。`time`、
 `big-integer`、`big-decimal`、`url`、`json` 等富类型 feature 会增加相应映射，但只有与
-`converter` 一同启用时才参与转换。
+`converter` 一同启用时才参与转换。即使使用默认 feature，`HashMap<String, String>` 也始终由
+`DataTypeOf` 映射到 `StringMap` 描述符。JSON 数值 token 遵循严格范围：负整数必须落在 `i64` 范围内，
+非负整数必须落在 `u64` 范围内，小数或指数形式必须能表示为有限 `f64`。越界诊断类别为
+`NumberOutOfRange`，并保留解码器提供的位置。启用 `serde_json/arbitrary_precision` 后，已物化的
+`1e400` 等 `Value` 可以保持身份转换，但文本解码和 JSON 编码仍会拒绝。
 
 ## 概念模型
 
@@ -270,6 +274,13 @@ fn main() -> Result<(), DataConversionError> {
 }
 ```
 
+扩展 trait 的精确签名为
+`fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError>`。
+安全委托方法为 `AdmittedConversion::convert<T>(self) -> Result<T, DataConversionError>`，其中
+`T: DataConversionTarget`；它会在运行被委托目标前拒绝描述符不一致。与当前候选版本核对后可确认，
+已发布的 v0.15.5 就已有这两个签名和同描述符保护。这是历史决策，不是 0.15 到 0.16 新增的迁移事项。
+时间类型相关的版本变化另见[从 0.15 迁移时间类型](#从-015-迁移时间类型)。
+
 `input.convert::<u16>()` 会消费已准入封装，并把同一个来源交给内置目标，不会产生第二次顶层转换。
 封装还提供 `from_type()`、`to_type()`、`source()`，以及 JSON 辅助方法（启用 `json` 时）和事务式
 `write_string`。旧的不安全委托方法已不再属于 API，原始准入和记账操作仍保持内部可见。
@@ -455,19 +466,46 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 serde_json = "1.0"
 ```
 
-默认 `max_depth` 为 128，因此深度 129 的文本值会在 JSON 解码器运行前因结构准入失败，报告
-`StructuredDepth`。若应用需要观察解码器自身的深度边界，应先提高结构深度上限：
+内置 String 到 `Value` 的转换依次检查规范化文本字节数、按根计数的结构预算，再以单独的 127 层
+容器文本限额物化 last-wins JSON。结构深度把根标量或容器计为 1；文本限额只计算打开的数组和对象。
+泛型类型化解码和已物化的 `Value` 不使用这项内置文本限额。默认 `max_depth` 为 128，因此深度 129 会先因
+`StructuredDepth` 被拒绝；将结构上限调高后，文本解码器才会报告 `Deserialize`：
 
 <!-- rust-example-test: structured-depth -->
 ```rust
-use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+use qubit_datatype::{
+    ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
+    StructuredConversionLimits,
+};
 
-let limits = ConversionLimits::builder()
+fn nested_array_text(depth: usize) -> String {
+    format!("{}0{}", "[".repeat(depth - 1), "]".repeat(depth - 1))
+}
+
+let policy = ConversionPolicy::strict();
+let depth_128 = nested_array_text(128);
+assert!(DataConverter::from(depth_128.as_str())
+    .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+    .is_ok());
+let depth_129 = nested_array_text(129);
+let default_error = DataConverter::from(depth_129.as_str())
+    .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+    .expect_err("默认结构深度上限为 128");
+assert_eq!(default_error.resource(), Some(ConversionResource::StructuredDepth));
+let extended = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
-assert_eq!(limits.structured().max_depth(), 150);
+let text_error = DataConverter::from(depth_129.as_str())
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .expect_err("内置文本容器限额会拒绝深度 129");
+assert_eq!(text_error.json_diagnostic().unwrap().category(),
+    qubit_datatype::JsonConversionErrorCategory::Deserialize);
+let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
+    serde_json::Value::Array(vec![value]));
+assert!(DataConverter::from(&materialized)
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .is_ok());
 ```
-
 ```rust
 use qubit_datatype::{
     ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
@@ -506,12 +544,11 @@ fn main() {
 来源已经是 `serde_json::Value` 时也执行相同检查。深度上限为零时，深度为 1 的根标量也会
 被拒绝；数组或对象的子项上限为零时，只有空容器可以通过。
 
-结构深度准入与文本反序列化有各自独立的限制。对于当前锁定的 `serde_json` 依赖，测试中的
-嵌套数组和嵌套对象目标形状在根计为 1 的深度 128 可以成功。深度 129 的文本解码会报告反序列化
-错误；默认 `max_depth` 为 128 时会先报告 `StructuredDepth`。将 `max_depth` 设为 150 后，深度 129
-的已物化值可以通过结构准入，而文本解码会报告反序列化错误。深度 151 的两条路径都会报告
-`StructuredDepth`。这些文本深度数字只描述当前锁定依赖和测试形状，不代表 `serde_json` 的通用保证。
-自定义目标调用 `AdmittedConversion::decode_json` 时也遵循相同的文本反序列化边界，但仍先经过结构准入。
+内置 String 到 `Value` 的文本路径先检查规范化文本字节数，再执行按根计数的结构准入，最后在
+last-wins 物化时限制为最多 127 个嵌套容器。结构深度把根值计为 1；数组和对象的文本容器限额不计末端标量。
+因此，默认深度上限 128 会先拦截深度 129；若将结构上限提高到 150，深度 129 的内置文本会得到
+`Deserialize`，但已物化的深度 129 值仍可通过结构准入。深度 151 则会被 150 的结构限额拒绝。
+自定义目标的 `AdmittedConversion::decode_json` 使用其传入字节，并经过结构准入后调用 Serde 解码。
 
 JSON 文本转换为 `serde_json::Value` 时，由 `structured.rs` 委托 `serde_json` 解码；因此重复键
 遵循该后端的物化行为，例如 `{"a":"first","a":"last"}` 会保留最后一个值。`StringMap` 使用独立的
@@ -540,9 +577,6 @@ JSON 文本转换为 `serde_json::Value` 时，由 `structured.rs` 委托 `serde
 当前值的解码计费采用事务处理：在两节点限额下解码 `[0,1]` 失败会回滚本次暂存节点，因此后续解码仍有额度。
 成功解码 `[0]` 会提交两个节点；如果自定义目标随后失败，这些扣减仍保留。两种结果都会保留顶层条目和来源字节扣减。
 转换返回裸 `serde_json::Value` 后，调用方递归执行的 clone、drop 等操作不由转换 session 计量，也不受转换栈保证约束。
-
-已发布的 v0.15.5 API 已采用 `AdmittedConversion` 签名和同描述符委托保护；这项历史决策不是 0.15 到 0.16 的新迁移事项。
-时间类型和输出形式的版本变化另见[从 0.15 迁移时间类型](#从-0-15-迁移时间类型)。
 
 ### 理解策略 builder 的调用顺序
 
@@ -633,7 +667,9 @@ fn main() {
 
 JSON 转换失败时，可通过 `json_diagnostic()` 查看解码器提供的安全元数据；错误的通用分类仍是
 `InvalidValue`。`category()` 返回 `Read`、`EmptyInput`、`InvalidUtf8`、`InvalidJson`、
-`UnexpectedTopLevel` 或 `Deserialize`。下面示例使用 `converter` 和 `json` 两个 feature，并直接依赖
+`UnexpectedTopLevel`、`Deserialize` 或 `NumberOutOfRange`。严格数值范围为负整数 `i64`、
+非负整数 `u64`，以及有限 `f64` 小数/指数。诊断不会包含输入值，并会保留可用位置。
+启用 `serde_json/arbitrary_precision` 时，已物化的 `1e400` 可保持身份转换，但内置文本解码与 JSON 文本编码仍拒绝该值。下面示例使用 `converter` 和 `json` 两个 feature，并直接依赖
 `serde_json`；依赖配置见[限制结构化输入](#限制结构化输入)：
 
 <!-- rust-example-test: json-diagnostics -->

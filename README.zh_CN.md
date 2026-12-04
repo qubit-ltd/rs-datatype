@@ -38,10 +38,13 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 
 富类型 feature 本身不会启用 `converter`。
 
-仅启用 `converter` 时仍可使用内置的同类型身份转换。增加 `json` 后，会启用
-String 到 `serde_json::Value`、String 到 `StringMap`、以及 `StringMap` 到
-`serde_json::Value` 的路径。JSON 文本物化为 `Value` 时保留对象键的字面拼写，重复键保留最后一个值；
-`StringMap` 则要求键唯一且值为字符串。泛型 `AdmittedConversion::decode_json::<T>` 仍使用 `T` 自己的 Serde 实现。
+即使使用默认 feature，`HashMap<String, String>` 也始终通过 `DataTypeOf` 映射到
+`StringMap` 描述符。启用 `converter` 后，可使用内置的同类型身份转换；组合启用
+`converter,json` 后，才提供 String ↔ `StringMap`、`StringMap` → `serde_json::Value`，以及
+JSON 文本 → `serde_json::Value` 的路径，也可把 `StringMap` 编码为 JSON 文本。编码器会先按条目数
+预检 `max_map_entries_limit()`；若该限额与后续序列化限额都不满足，会优先报告 `MapEntries`。JSON 文本物化为 `Value` 时保留键的原样拼写，重复键保留最后一个值；
+`StringMap` 则要求键唯一且值为字符串。泛型 `AdmittedConversion::decode_json::<T>` 仍使用 `T` 自己的
+Serde 实现。内置能力矩阵与实际目标入口遵循相同的 feature 路径。
 
 ## 快速开始：读取部署配置
 

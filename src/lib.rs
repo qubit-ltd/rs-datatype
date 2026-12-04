@@ -26,6 +26,9 @@
 //! selected policy and target range still apply. `time`, `big-integer`,
 //! `big-decimal`, `url`, and `json` add their documented paths when combined
 //! with `converter`; JSON also enables StringMap parsing and formatting.
+//! `HashMap<String, String>` always has the `StringMap` descriptor through
+//! [`DataTypeOf`], including in the default feature set; conversion requires
+//! `converter` and the relevant paths are feature-gated.
 //! JSON text decoded as `serde_json::Value` follows `serde_json`
 //! materialization semantics, including keeping the last value for duplicate
 //! object keys. `StringMap` uses a duplicate-aware visitor and accepts only
@@ -51,13 +54,27 @@
 //! names such as `$serde_json::private::Number`. This behavior is limited to
 //! that built-in materialization path. Generic
 //! `AdmittedConversion::decode_json` uses the requested type's Serde
-//! implementation; `StringMap` uses its duplicate-rejecting visitor. JSON
-//! integer or float tokens outside the supported `serde_json::Number` domain
-//! receive the value-free `NumberOutOfRange` diagnostic. The strict numeric
-//! domain also applies to JSON encoding. Once a `Value` is returned, later
-//! recursive operations such as caller-side cloning and dropping follow
-//! `serde_json::Value`'s own behavior and are outside conversion-session
-//! accounting.
+//! implementation; `StringMap` uses its duplicate-rejecting visitor. The
+//! strict JSON number grammar accepts negative integer tokens in the `i64`
+//! range, nonnegative integer tokens in the `u64` range, and fractional or
+//! exponent tokens only when they parse as finite `f64` values. An
+//! out-of-range token receives the value-free `NumberOutOfRange` diagnostic;
+//! JSON encoding applies the same domain. With `serde_json/arbitrary_precision`,
+//! an already materialized `Value` such as `1e400` can retain identity, but
+//! text decoding still applies this strict domain and encoding rejects it.
+//! Once a `Value` is returned, later recursive operations such as caller-side
+//! cloning and dropping follow `serde_json::Value`'s own behavior and are
+//! outside conversion-session accounting.
+//!
+//! Built-in String-to-`Value` conversion checks normalized text size, admits
+//! the value against the root-counted structural budget, then materializes
+//! last-wins JSON with a separate 127-container limit. Structural depth counts
+//! the root scalar or container as depth one; the text limit counts open
+//! arrays and objects. Thus depth 129 is rejected first as `StructuredDepth`
+//! under the default depth 128, while raising that budget allows the text
+//! container limit to report a `Deserialize` diagnostic. Generic typed
+//! decoding and already materialized `Value` conversion do not use this
+//! built-in text container limit.
 //!
 //! `NumericConversionPolicy` configures fractional-to-integer conversion,
 //! numeric-to-float rounding, and text-to-float rounding independently.

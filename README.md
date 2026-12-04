@@ -42,13 +42,18 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 
 Rich-type features do not enable `converter` themselves.
 
-With only `converter`, built-in same-type identity conversions remain available.
-Adding `json` enables String-to-`serde_json::Value`, String-to-`StringMap`, and
-`StringMap`-to-`serde_json::Value` paths. JSON text materialized as `Value`
-preserves object key spelling and keeps the last occurrence of duplicate keys;
-`StringMap` instead requires unique keys and string values. Generic
-`AdmittedConversion::decode_json::<T>` continues to use `T`'s Serde
-implementation.
+`HashMap<String, String>` always has the `StringMap` descriptor through
+`DataTypeOf`, even with default features. With `converter`, built-in identity
+conversion is available for same-type values. Combining `converter,json`
+enables String ↔ `StringMap`, `StringMap` → `serde_json::Value`, and JSON text →
+`serde_json::Value`; it also lets `StringMap` encode as JSON text. The
+StringMap-to-String encoder preflights `max_map_entries_limit()` before
+collecting or sorting entries, with `MapEntries` taking precedence over later
+serialization limits. JSON text materialized as `Value` preserves literal keys and
+keeps the last duplicate value; `StringMap` requires unique keys and string
+values. Generic `AdmittedConversion::decode_json::<T>` continues to use `T`'s
+Serde implementation. The built-in capability matrix and actual target entry
+points use the same feature-gated paths.
 
 ## Quick start: typed deployment settings
 

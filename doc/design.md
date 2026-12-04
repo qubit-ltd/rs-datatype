@@ -10,6 +10,11 @@ Those mistakes are easy to compile and difficult to audit from a caller.
 ## Decision
 
 The public target-extension boundary is `AdmittedConversion<'_, '_, '_>`.
+Its exact target signature is `fn convert(input: AdmittedConversion<'_, '_, '_>)
+-> Result<Self, DataConversionError>`, and safe delegation is
+`AdmittedConversion::convert<T>(self) -> Result<T, DataConversionError>`
+where `T: DataConversionTarget`; the method rejects a different target
+descriptor before invoking it.
 `DataConverter` admits the top-level item and input exactly once, creates a
 context bound to the runtime source and requested target types, wraps it in an
 `AdmittedConversion`, and invokes the target. An `AdmittedScalarItem` follows
@@ -54,10 +59,12 @@ precedence. A successful preflight continues through the existing transactional
 JSON encoder and retains canonical key ordering and its budget behavior.
 StringMap structural admission likewise checks the root object before its
 entries. It first visits the source order transactionally; if that fails, it
-replays entries canonically using a fixed eight-entry lexicographic prefix,
-then sorts only the remaining suffix. A rejection within the fixed prefix
-does not allocate in proportion to map size; when the prefix passes, sorting
-the suffix provides deterministic diagnostics for later failures.
+replays entries canonically using a fixed eight-entry lexicographic prefix.
+After the prefix, it selects successive ordered windows of 8, 16, 32, and
+doubling capacities, each capped by the number of entries still remaining.
+This avoids allocation proportional to map size for early rejection and
+prevents an empty trailing window; later failures still receive deterministic
+canonical diagnostics.
 
 The public `AdmittedConversion::decode_json()` helper checks the exact bytes
 passed by the custom target against `max_text_bytes`, including whitespace,
@@ -85,8 +92,12 @@ and duplicate keys keep the final value. This does not change
 deserialization, or the `StringMap` visitor, which rejects duplicates before
 materialization. JSON number tokens outside the strict `serde_json::Number`
 domain produce the value-free `NumberOutOfRange` diagnostic while preserving
-the enclosing conversion error kind and source location. The same numeric
-domain applies when encoding JSON. Once the built-in path returns a bare
+the enclosing conversion error kind and source location. The domain accepts
+negative integer tokens in the `i64` range, nonnegative integer tokens in the
+`u64` range, and fractional or exponent tokens only when finite as `f64`.
+With `serde_json/arbitrary_precision`, an already materialized `Value` such as
+`1e400` can preserve identity; text decoding still rejects it and JSON encoding
+also rejects it. Once the built-in path returns a bare
 `Value`, caller-side recursive operations such as clone or drop are outside
 the conversion session's accounting and stack guarantees.
 
@@ -95,31 +106,45 @@ while its already charged top-level item and source bytes remain. Once decode
 succeeds, those structure and payload charges stay committed even if the
 custom target later returns an error.
 
-Structured depth admission is separate from the text target deserializer's
-nesting limit. With the locked `serde_json` dependency, tested nested-array
-and nested-object target shapes succeed as text at root-counted depth 128 and
-report a deserialization error at 129 if structural admission permits them.
-The default `max_depth` is 128, so depth 129 normally reports
-`StructuredDepth` before deserialization. To observe the text deserializer's
-boundary, raise the structural limit, for example:
+Built-in String-to-`Value` conversion checks normalized text bytes, admits the value under the root-counted structural budget, and then materializes last-wins JSON through a separate text container limit. Structural depth counts the root scalar or container as one; the text limit counts nested arrays and objects and is 127 containers. Generic `AdmittedConversion::decode_json::<T>` and already materialized `Value` paths do not use this built-in container limit. With the locked `serde_json` dependency, depth 128 succeeds, while depth 129 is first rejected by the default structural limit 128. Raising that limit reveals the text decoder's `Deserialize` boundary. The following marked example asserts both limits:
 
 <!-- rust-example-test: structured-depth -->
 ```rust
-use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+use qubit_datatype::{
+    ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
+    StructuredConversionLimits,
+};
 
-let limits = ConversionLimits::builder()
+fn nested_array_text(depth: usize) -> String {
+    format!("{}0{}", "[".repeat(depth - 1), "]".repeat(depth - 1))
+}
+
+let policy = ConversionPolicy::strict();
+let depth_128 = nested_array_text(128);
+assert!(DataConverter::from(depth_128.as_str())
+    .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+    .is_ok());
+
+let depth_129 = nested_array_text(129);
+let default_error = DataConverter::from(depth_129.as_str())
+    .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+    .expect_err("default root-counted structure depth is 128");
+assert_eq!(default_error.resource(), Some(ConversionResource::StructuredDepth));
+
+let extended = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
-assert_eq!(limits.structured().max_depth(), 150);
+let text_error = DataConverter::from(depth_129.as_str())
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .expect_err("the built-in text container limit is reached");
+assert_eq!(text_error.json_diagnostic().unwrap().category(),
+    qubit_datatype::JsonConversionErrorCategory::Deserialize);
+let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
+    serde_json::Value::Array(vec![value]));
+assert!(DataConverter::from(&materialized)
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .is_ok());
 ```
-
-With that setting, depth 129 materialized values pass structural admission,
-while text decoding of the tested shapes reports a deserialization error.
-Depth 151 remains structurally rejected. These numeric text boundaries are
-observations for the locked dependency and tested shapes, not universal
-`serde_json` guarantees.
-Custom targets calling `AdmittedConversion::decode_json()` use the same text
-deserializer boundary.
 
 The built-in `serde_json::Value` path in `structured.rs` delegates text
 materialization to `serde_json`, so duplicate object keys follow backend
@@ -169,11 +194,12 @@ target-conversion failure for an already admitted item is a separate step.
 ## Historical API decision and current contract
 
 The move from `&mut ConversionSession` to `AdmittedConversion` was an
-intentional API decision made before the current release line. The published
-v0.15.5 `DataConversionTarget::convert` signature already accepts
-`AdmittedConversion<'_, '_, '_>`, and `AdmittedConversion::convert` already
-enforces the same-descriptor guard. This historical change is not a new
-0.15-to-0.16 migration requirement.
+intentional API decision made before the current release line. Comparing the published v0.15.5 source with this candidate confirms that
+both already use `fn convert(input: AdmittedConversion<'_, '_, '_>) ->
+Result<Self, DataConversionError>` and
+`AdmittedConversion::convert<T>(self) -> Result<T, DataConversionError>` with
+the same-descriptor guard. This historical change is not a new 0.15-to-0.16
+migration requirement.
 
 The current contract is that targets receive the admitted source and bound
 policy, limits, session, and error context; same-descriptor delegation does
@@ -201,9 +227,13 @@ This is an approximate-comparison rule, not a change to strict conversion.
 `DataType` owns its stable name and feature-independent semantic category.
 Callers use `DataType::as_str` and `DataType::category` directly.
 
-Conversion path topology has one internal canonical matrix. The public
-`ConversionCapabilities` facade first filters source and target availability
-using the active Cargo features, then consults that matrix. It describes built-in
+`HashMap<String, String>` always maps to the `StringMap` descriptor through
+`DataTypeOf`, including with default features. Conversion path topology has
+one internal canonical matrix. The public `ConversionCapabilities` facade
+first filters source and target availability using the active Cargo features,
+then consults that matrix. With `converter`, same-descriptor identity paths are
+available; `converter,json` adds String ↔ StringMap, StringMap → JSON, and
+StringMap JSON-text encoding with entry-count preflight. It describes built-in
 targets only; custom `DataConversionTarget` implementations may support other
 pairs. Session admission, including the item budget, precedes dispatch, while a
 built-in adapters skip the matrix check for an `Unset` source and return

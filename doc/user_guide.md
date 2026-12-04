@@ -20,7 +20,14 @@ The default feature set provides `DataType`, `DataTypeOf`, `NumberRef`, and
 numeric comparison. Enable `duration` for Duration text and Serde adapters;
 enable `converter` for runtime conversion. Rich-type features such as `time`,
 `big-integer`, `big-decimal`, `url`, and `json` add their mappings, but require
-`converter` to participate in conversion.
+`converter` to participate in conversion. `HashMap<String, String>` always has
+the `StringMap` descriptor through `DataTypeOf`, even with default features.
+JSON conversion uses a strict token domain: negative integers must fit `i64`,
+nonnegative integers must fit `u64`, and fractions or exponents must be finite
+as `f64`. `NumberOutOfRange` retains decoder coordinates. With
+`serde_json/arbitrary_precision`, an already materialized `Value` such as
+`1e400` can preserve identity, while text decoding and JSON encoding still
+reject it.
 
 ## Conceptual model
 
@@ -314,6 +321,16 @@ fn main() -> Result<(), DataConversionError> {
 }
 ```
 
+The exact extension signature is
+`fn convert(input: AdmittedConversion<'_, '_, '_>) -> Result<Self, DataConversionError>`.
+The safe delegation method is
+`AdmittedConversion::convert<T>(self) -> Result<T, DataConversionError>` where
+`T: DataConversionTarget`; it rejects a descriptor mismatch before the delegated
+target runs. Both signatures and the same-descriptor guard are already present
+in the published v0.15.5 API, as confirmed against this candidate. This
+historical decision is not a new 0.15-to-0.16 migration item. The separate
+temporal changes are covered in [Migrate temporal code from 0.15](#migrate-temporal-code-from-015).
+
 `input.convert::<u16>()` consumes the admitted wrapper and delegates the same
 source; it does not create a second top-level conversion. The wrapper also
 provides `from_type()`, `to_type()`, `source()`, JSON helpers (with `json`), and
@@ -551,21 +568,49 @@ qubit-datatype = { version = "0.16", default-features = false, features = ["conv
 serde_json = "1.0"
 ```
 
-The default `max_depth` is 128. A depth-129 text value therefore fails
-structural admission with `StructuredDepth` before the JSON deserializer runs.
-If the application should apply the deserializer's own boundary, configure a
-larger structural limit first:
+Built-in String-to-`Value` conversion checks normalized text bytes, then
+admits root-counted structure, then materializes last-wins JSON with a separate
+127-container text limit. Root depth counts the scalar or container as one;
+the text limit counts open arrays and objects. Generic typed decoding and an
+already materialized `Value` do not use this built-in text limit. The default
+`max_depth` is 128, so depth 129 is rejected first as `StructuredDepth`; with
+a larger structural limit the text decoder reports `Deserialize`:
 
 <!-- rust-example-test: structured-depth -->
 ```rust
-use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
+use qubit_datatype::{
+    ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
+    StructuredConversionLimits,
+};
 
-let limits = ConversionLimits::builder()
+fn nested_array_text(depth: usize) -> String {
+    format!("{}0{}", "[".repeat(depth - 1), "]".repeat(depth - 1))
+}
+
+let policy = ConversionPolicy::strict();
+let depth_128 = nested_array_text(128);
+assert!(DataConverter::from(depth_128.as_str())
+    .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+    .is_ok());
+let depth_129 = nested_array_text(129);
+let default_error = DataConverter::from(depth_129.as_str())
+    .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+    .expect_err("default root-counted structure depth is 128");
+assert_eq!(default_error.resource(), Some(ConversionResource::StructuredDepth));
+let extended = ConversionLimits::builder()
     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
     .build();
-assert_eq!(limits.structured().max_depth(), 150);
+let text_error = DataConverter::from(depth_129.as_str())
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .expect_err("the built-in text container limit is reached");
+assert_eq!(text_error.json_diagnostic().unwrap().category(),
+    qubit_datatype::JsonConversionErrorCategory::Deserialize);
+let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
+    serde_json::Value::Array(vec![value]));
+assert!(DataConverter::from(&materialized)
+    .to_with::<serde_json::Value>(&policy, &extended)
+    .is_ok());
 ```
-
 ```rust
 use qubit_datatype::{
     ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
@@ -605,16 +650,15 @@ The same checks apply when the source is already a materialized
 `serde_json::Value`. A zero depth limit rejects even a root scalar because its
 depth is one; zero sequence or map limits accept only empty containers.
 
-Structural depth admission and text deserialization have separate limits. With
-the currently locked `serde_json` dependency, the tested nested-array and
-nested-object target shapes succeed at root-counted depth 128. At depth 129,
-the default `max_depth` of 128 reports `StructuredDepth`; with `max_depth` set
-to 150, materialized values pass structural admission and text decoding reports
-a deserialization error. At depth 151, both paths report `StructuredDepth`
-when `max_depth` is 150. These numeric text boundaries describe this locked
-dependency and target shapes; they are not universal `serde_json` guarantees.
-A custom target using `AdmittedConversion::decode_json` follows the same text
-deserializer boundary after structural admission.
+The built-in String-to-`Value` text path checks normalized text bytes, then
+performs root-counted structural admission, then limits last-wins materialization
+to 127 nested containers. Structural depth counts the root as one; the text
+container limit counts arrays and objects, not the terminal scalar. Thus the
+default structural limit 128 rejects depth 129 first. With a structural limit
+of 150, built-in text at depth 129 reports `Deserialize`, while an already
+materialized depth-129 value passes admission. Depth 151 is rejected by the
+structural limit. A custom target's `AdmittedConversion::decode_json` uses the
+bytes it is given and calls Serde after structural admission.
 
 JSON text converted to `serde_json::Value` uses `structured.rs` to deserialize
 through `serde_json`; repeated object keys therefore follow that backend's
@@ -647,11 +691,6 @@ target work then fails, those charges remain. In both outcomes the top-level
 item and source-byte charges remain. After conversion returns a bare
 `serde_json::Value`, recursive caller operations such as clone and drop are
 outside conversion-session accounting and stack guarantees.
-
-The `AdmittedConversion` signature and same-descriptor delegation guard are
-already present in the published v0.15.5 API. Their historical adoption is
-not a new 0.15-to-0.16 migration item; the temporal type and output changes
-are documented separately in [Migrate temporal code from 0.15](#migrate-temporal-code-from-0-15).
 
 ### Control policy builder order
 
@@ -756,7 +795,12 @@ original `source_index` alongside the conversion error.
 When a JSON conversion fails, `json_diagnostic()` provides safe decoder
 metadata without changing the general `InvalidValue` classification. Its
 `category()` is one of `Read`, `EmptyInput`, `InvalidUtf8`, `InvalidJson`,
-`UnexpectedTopLevel`, or `Deserialize`. This example uses the `converter` and
+`UnexpectedTopLevel`, `Deserialize`, or `NumberOutOfRange`. The strict number
+domain is negative integer `i64`, nonnegative integer `u64`, and finite `f64`
+fractions/exponents. Both the value-free category and available coordinates
+are retained. Under `serde_json/arbitrary_precision`, an already materialized
+`1e400` value can preserve identity, but built-in text decoding and JSON text
+encoding reject it. This example uses the `converter` and
 `json` features and a direct `serde_json` dependency, as shown in [Bound
 structured input](#bound-structured-input):
 
