@@ -11,23 +11,6 @@ case "$entrypoint" in
     *) echo "error: unsupported infrastructure entrypoint '$entrypoint'" >&2; exit 2 ;;
 esac
 
-case "$entrypoint" in
-    .infra/bin/align-ci.sh|\
-    .infra/bin/ci-check.sh|\
-    .infra/bin/coverage.sh|\
-    .infra/bin/dependency-update.sh|\
-    .infra/bin/prepare-local-path-dependencies.sh|\
-    .infra/bin/project-ci-check.sh|\
-    .infra/bin/style-check.sh|\
-    .infra/bin/update-dependencies-by-prefix.sh)
-    if [[ "$entrypoint" == ".infra/bin/prepare-local-path-dependencies.sh" ]]; then
-        "$project_root/.infra/lib/prepare-pinned-local-path-dependencies.sh" "$@"
-    else
-        "$project_root/.infra/lib/prepare-pinned-local-path-dependencies.sh"
-    fi
-    ;;
-esac
-
 if [[ -n "${RS_INFRA_CACHE_DIR:-}" ]]; then
     cache_home=$RS_INFRA_CACHE_DIR
 elif [[ "${RUNNER_OS:-}" == "Windows" && -n "${RUNNER_TEMP:-}" ]]; then
