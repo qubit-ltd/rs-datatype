@@ -176,7 +176,11 @@ where
     ///
     /// # Errors
     ///
-    /// Returns [`DataListConversionError`] at the first failed source index.
+    /// Returns [`DataListConversionError`] at the first failed source index and
+    /// stops without converting later sources. On failure, the successfully
+    /// converted prefix is dropped, while item and input charges already
+    /// committed to `session` remain in effect. Each source is admitted and
+    /// charged separately as it is converted.
     pub fn to_vec_in<'a, T>(self, session: &mut ConversionSession<'_>) -> Result<Vec<T>, DataListConversionError>
     where
         I::Item: Into<DataConverter<'a>>,

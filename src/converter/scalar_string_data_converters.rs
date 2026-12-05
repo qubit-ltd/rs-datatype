@@ -141,8 +141,15 @@ impl<'a> ScalarStringDataConverters<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`DataListConversionError`] when source admission, splitting, or
-    /// an item conversion fails.
+    /// Returns [`DataListConversionError`] at the first source admission,
+    /// splitting, or item conversion error and stops processing. On failure,
+    /// the successfully converted prefix is dropped, while source and item
+    /// charges already committed to `session` remain in effect. The source
+    /// text is charged once before splitting; source admission failures retain
+    /// the index and accounting behavior of the underlying source admission.
+    /// A rejected split item is not admitted and incurs no item charge, while
+    /// a target conversion failure occurs after that item has been admitted
+    /// and charged.
     pub fn to_vec_in<T>(self, session: &mut ConversionSession<'_>) -> Result<Vec<T>, DataListConversionError>
     where
         T: DataConversionTarget,
