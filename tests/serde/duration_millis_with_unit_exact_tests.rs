@@ -39,6 +39,31 @@ fn test_exact_millisecond_serde_round_trip() {
 }
 
 #[test]
+fn test_exact_millisecond_serde_round_trips_maximum_whole_milliseconds() {
+    let holder = DurationMillisWithUnitExactHolder {
+        duration: Duration::new(u64::MAX, 999_000_000),
+    };
+    let text = serde_json::to_string(&holder)
+        .expect("maximum whole milliseconds should serialize");
+    assert_eq!(text, r#"{"duration":"18446744073709551615999ms"}"#);
+    let decoded: DurationMillisWithUnitExactHolder =
+        serde_json::from_str(&text).expect("maximum whole milliseconds should deserialize");
+    assert_eq!(decoded, holder);
+}
+
+#[test]
+fn test_exact_millisecond_serde_rejects_duration_max() {
+    let holder = DurationMillisWithUnitExactHolder {
+        duration: Duration::MAX,
+    };
+    assert_eq!(
+        duration_millis_with_unit_exact::format(&holder.duration),
+        Err(DurationPrecisionLossError),
+    );
+    assert!(serde_json::to_string(&holder).is_err());
+}
+
+#[test]
 fn test_exact_millisecond_serde_rejects_submillisecond_value() {
     let holder = DurationMillisWithUnitExactHolder {
         duration: Duration::from_micros(1),
