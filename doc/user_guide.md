@@ -804,8 +804,8 @@ For a limit failure, inspect `resource()`, `configured_limit()`,
 applicable. Batch APIs return `DataListConversionError`, which retains the
 original `source_index` alongside the conversion error.
 
-When a JSON conversion fails, `json_diagnostic()` provides safe decoder
-metadata without changing the general `InvalidValue` classification. Its
+When a JSON decoder failure has diagnostic metadata, `json_diagnostic()`
+returns it without changing the general `InvalidValue` classification. Its
 `category()` is one of `Read`, `EmptyInput`, `InvalidUtf8`, `InvalidJson`,
 `UnexpectedTopLevel`, `Deserialize`, or `NumberOutOfRange`. The strict number
 domain is negative integer `i64`, nonnegative integer `u64`, and finite `f64`
@@ -829,6 +829,10 @@ assert_eq!(diagnostic.line(), Some(2));
 assert_eq!(diagnostic.column(), Some(1));
 ```
 
+The fixed malformed JSON input above is a known decode failure, so its
+`json_diagnostic()` result is present. `Some` means a decode failure has
+diagnostic metadata. Resource-limit refusals return `None` because they are
+`LimitExceeded` errors, and JSON serialization failures also return `None`.
 The line number is one-based. Coordinates refer to the text passed to the
 decoder, which may be normalized text. `InvalidJson` and `NumberOutOfRange`
 columns count Unicode characters; `Deserialize` columns count UTF-8 bytes. A

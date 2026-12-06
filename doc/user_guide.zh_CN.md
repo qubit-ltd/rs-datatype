@@ -675,7 +675,7 @@ fn main() {
 `requested()`。批量 API 返回 `DataListConversionError`，其中保留原始 `source_index` 和
 转换错误。
 
-JSON 转换失败时，可通过 `json_diagnostic()` 查看解码器提供的安全元数据；错误的通用分类仍是
+当 JSON 解码错误带有诊断元数据时，`json_diagnostic()` 会返回这些安全信息；错误的通用分类仍是
 `InvalidValue`。`category()` 返回 `Read`、`EmptyInput`、`InvalidUtf8`、`InvalidJson`、
 `UnexpectedTopLevel`、`Deserialize` 或 `NumberOutOfRange`。严格数值范围为负整数 `i64`、
 非负整数 `u64`，以及有限 `f64` 小数/指数。诊断不会包含输入值，并会保留可用位置。
@@ -695,7 +695,8 @@ assert_eq!(diagnostic.line(), Some(2));
 assert_eq!(diagnostic.column(), Some(1));
 ```
 
-行号从 1 开始。位置对应实际交给解码器的文本；该文本可能已经过规范化。`InvalidJson` 和 `NumberOutOfRange` 的列按
+上面的固定无效 JSON 输入可确定会产生解码错误，因此 `json_diagnostic()` 返回 `Some`。`Some` 表示解码错误带有诊断元数据。
+资源限制拒绝属于 `LimitExceeded` 错误，返回 `None`；JSON 序列化失败也返回 `None`。行号从 1 开始。位置对应实际交给解码器的文本；该文本可能已经过规范化。`InvalidJson` 和 `NumberOutOfRange` 的列按
 Unicode 字符计数，`Deserialize` 的列按 UTF-8 字节计数。并非每种错误类别或每个调用入口都会提供
 行列；解码器未提供的位置由相应访问器返回 `None`。诊断不会保存输入值、对象键或后端错误消息。
 预算耗尽仍返回 `LimitExceeded`，且不附带 JSON 诊断。附加诊断不会改变 `DataConversionError` 的

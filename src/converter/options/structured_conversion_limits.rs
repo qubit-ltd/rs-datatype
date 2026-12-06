@@ -40,8 +40,16 @@ pub use structured_conversion_limits_builder::StructuredConversionLimitsBuilder;
 ///
 /// Structural depth is independent of a text target deserializer's own
 /// nesting limit. The default depth limit is 128, so text at depth 129 is
-/// rejected during structural admission with `StructuredDepth`. To let a
-/// target reach the text deserializer, configure a larger structural limit:
+/// rejected during structural admission with `StructuredDepth`. Built-in JSON
+/// text-to-`Value` decoding also uses a materializer that permits at most 127
+/// open containers. Since structural depth counts the root, a terminal scalar
+/// at depth 128 passes that container check, while an empty container at depth
+/// 128 attempts to open container 128 and reaches `Deserialize` if the other
+/// budgets allow it. Generic typed decoding uses the requested Serde type and
+/// its deserializer's nesting behavior; an already materialized `Value` does
+/// not use the built-in JSON text materializer limit. To let text reach a
+/// target deserializer beyond the default structural limit, configure a larger
+/// structural limit:
 ///
 /// ```
 /// use qubit_datatype::{ConversionLimits, StructuredConversionLimits};
