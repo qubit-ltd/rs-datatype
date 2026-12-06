@@ -43,3 +43,5 @@ path = "fuzz_targets/conversion_budget.rs"
 test = false
 doc = false
 bench = false
+
+[workspace]
