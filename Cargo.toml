@@ -29,10 +29,6 @@ members = ["."]
 exclude = ["fuzz"]
 resolver = "3"
 
-[workspace.metadata.rs-infra.path-dependencies."../rs-json"]
-git = "https://github.com/qubit-ltd/rs-json.git"
-branch = "dev"
-
 [package.metadata.docs.rs]
 all-features = true
 
@@ -75,7 +71,7 @@ thiserror = "^2.0"
 url = { version = "^2.5", optional = true }
 
 qubit-budget = { version = "^0.10", features = ["json"], optional = true }
-qubit-json = { version = "^0.13", path = "../rs-json", optional = true }
+qubit-json = { version = "^0.13", optional = true }
 
 [dev-dependencies]
 criterion = { version = "^0.8", default-features = false }
