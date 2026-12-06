@@ -11,6 +11,7 @@ use proptest::prop_assert_eq;
 use proptest::proptest;
 use qubit_datatype::ConversionLimits;
 use qubit_datatype::ConversionPolicy;
+use qubit_datatype::DataConversionErrorKind;
 use qubit_datatype::DataConverter;
 use qubit_datatype::FloatRoundingPolicy;
 use qubit_datatype::InvalidValueReason;
@@ -20,7 +21,11 @@ use qubit_datatype::NumericConversionPolicy;
 #[test]
 fn test_integer_to_f32_checks_target_mantissa() {
     let source = DataConverter::from(16_777_217_u32);
-    assert!(source.to::<f32>().is_err());
+    let error = source
+        .to::<f32>()
+        .expect_err("strict conversion must reject target-mantissa precision loss");
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(error.reason(), Some(&InvalidValueReason::PrecisionLoss));
     assert_eq!(
         source.to_with::<f32>(&ConversionPolicy::lossy(), ConversionLimits::default_ref()),
         Ok(16_777_216.0),
@@ -91,15 +96,27 @@ fn test_numeric_to_float_rounding_is_independent() {
         DataConverter::from(16_777_217_u32).to_with::<f32>(&options, ConversionLimits::default_ref()),
         Ok(16_777_216.0),
     );
-    assert!(
-        DataConverter::from("0.1")
-            .to_with::<f32>(&options, ConversionLimits::default_ref())
-            .is_err()
+    let text_to_float_error = DataConverter::from("0.1")
+        .to_with::<f32>(&options, ConversionLimits::default_ref())
+        .expect_err("numeric-to-float rounding must not permit text precision loss");
+    assert_eq!(
+        text_to_float_error.kind(),
+        DataConversionErrorKind::InvalidValue
     );
-    assert!(
-        DataConverter::from("3.9")
-            .to_with::<i32>(&options, ConversionLimits::default_ref())
-            .is_err()
+    assert_eq!(
+        text_to_float_error.reason(),
+        Some(&InvalidValueReason::PrecisionLoss)
+    );
+    let text_to_integer_error = DataConverter::from("3.9")
+        .to_with::<i32>(&options, ConversionLimits::default_ref())
+        .expect_err("numeric-to-integer rounding must not permit text precision loss");
+    assert_eq!(
+        text_to_integer_error.kind(),
+        DataConversionErrorKind::InvalidValue
+    );
+    assert_eq!(
+        text_to_integer_error.reason(),
+        Some(&InvalidValueReason::PrecisionLoss)
     );
 }
 
@@ -110,7 +127,11 @@ fn test_float_to_integer_preserves_exact_binary_integer() {
     assert_eq!(DataConverter::from(2_f32.powi(100)).to::<u128>(), Ok(1_u128 << 100),);
     assert_eq!(DataConverter::from(-2_f64.powi(100)).to::<i128>(), Ok(-(1_i128 << 100)),);
     assert_eq!(DataConverter::from(-2_f64.powi(127)).to::<i128>(), Ok(i128::MIN),);
-    assert!(DataConverter::from(2_f64.powi(128)).to::<u128>().is_err());
+    let error = DataConverter::from(2_f64.powi(128))
+        .to::<u128>()
+        .expect_err("2^128 is outside the u128 range");
+    assert_eq!(error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(error.reason(), Some(&InvalidValueReason::OutOfRange));
 }
 
 proptest! {

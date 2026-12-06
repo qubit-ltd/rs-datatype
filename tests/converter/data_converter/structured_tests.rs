@@ -992,25 +992,31 @@ fn test_data_converter_json_text_accumulates_structured_nodes_in_session() {
 #[test]
 fn test_failed_json_conversion_keeps_input_and_rolls_back_structure() {
     let policy = ConversionPolicy::default();
+    let structured_node_limit = 2;
     let limits = ConversionLimits::builder()
-        .operation_limits(ConversionOperationLimits::builder().max_structured_nodes(2).build())
+        .operation_limits(
+            ConversionOperationLimits::builder()
+                .max_structured_nodes(structured_node_limit)
+                .build(),
+        )
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
 
-    assert!(
-        DataConverter::from("[0,1]")
-            .to_in::<serde_json::Value>(&mut session)
-            .is_err()
-    );
-    assert!(session.input_bytes_used() > 0);
+    let error = DataConverter::from("[0,1]")
+        .to_in::<serde_json::Value>(&mut session)
+        .expect_err("three JSON nodes must exceed the configured limit of two");
+    assert_eq!(error.kind(), DataConversionErrorKind::LimitExceeded);
+    assert_eq!(error.resource(), Some(ConversionResource::StructuredNodes));
+    assert_eq!(error.configured_limit(), Some(structured_node_limit));
     assert_eq!(session.items_used(), 1);
     assert_eq!(session.input_bytes_used(), "[0,1]".len() as u64);
     assert_eq!(session.structured_nodes_used(), 0);
 
-    DataConverter::from("0")
+    let value = DataConverter::from("[0]")
         .to_in::<serde_json::Value>(&mut session)
         .expect("rolled-back structure budget must remain reusable");
-    assert_eq!(session.structured_nodes_used(), 1);
+    assert_eq!(value, serde_json::json!([0]));
+    assert_eq!(session.structured_nodes_used(), 2);
 }
 
 /// Tests that structured-source budget enforcement does not depend on source
