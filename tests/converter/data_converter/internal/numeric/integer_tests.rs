@@ -99,25 +99,13 @@ fn test_numeric_to_float_rounding_is_independent() {
     let text_to_float_error = DataConverter::from("0.1")
         .to_with::<f32>(&options, ConversionLimits::default_ref())
         .expect_err("numeric-to-float rounding must not permit text precision loss");
-    assert_eq!(
-        text_to_float_error.kind(),
-        DataConversionErrorKind::InvalidValue
-    );
-    assert_eq!(
-        text_to_float_error.reason(),
-        Some(&InvalidValueReason::PrecisionLoss)
-    );
+    assert_eq!(text_to_float_error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(text_to_float_error.reason(), Some(&InvalidValueReason::PrecisionLoss));
     let text_to_integer_error = DataConverter::from("3.9")
         .to_with::<i32>(&options, ConversionLimits::default_ref())
         .expect_err("numeric-to-integer rounding must not permit text precision loss");
-    assert_eq!(
-        text_to_integer_error.kind(),
-        DataConversionErrorKind::InvalidValue
-    );
-    assert_eq!(
-        text_to_integer_error.reason(),
-        Some(&InvalidValueReason::PrecisionLoss)
-    );
+    assert_eq!(text_to_integer_error.kind(), DataConversionErrorKind::InvalidValue);
+    assert_eq!(text_to_integer_error.reason(), Some(&InvalidValueReason::PrecisionLoss));
 }
 
 /// Verifies float sources preserve exact representable integer values.
