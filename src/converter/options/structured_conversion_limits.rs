@@ -60,12 +60,6 @@ pub use structured_conversion_limits_builder::StructuredConversionLimitsBuilder;
 /// assert_eq!(limits.structured().max_depth(), 150);
 /// ```
 ///
-/// With the locked `serde_json` dependency, tested nested-array and
-/// nested-object target shapes decode from text at root-counted depth 128 and
-/// return a deserialization error at 129 when structural admission allows it.
-/// These observed text boundaries are dependency- and target-shape-specific,
-/// not universal guarantees.
-///
 /// # Examples
 ///
 /// ```
