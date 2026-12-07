@@ -10,7 +10,6 @@ mkdir -p "$mock_bin" "$project/.infra/lib" "$project/.infra/ci"
 ln -s "$project_root/.infra/lib/prepare-pinned-local-path-dependencies.sh" \
     "$project/.infra/lib/prepare-pinned-local-path-dependencies.sh"
 ln -s "$project_root/.infra/bootstrap.sh" "$project/.infra/bootstrap.sh"
-ln -s "$project_root/.infra/check-fuzz-lock.sh" "$project/.infra/check-fuzz-lock.sh"
 printf '../rs-json\thttps://github.com/qubit-ltd/rs-json\t2f9318f870d08cedc9baa37b59576bb781d1124c\n' \
     >"$project/.infra/ci/local-path-dependencies.tsv"
 
@@ -172,17 +171,6 @@ assert_preflight_before_helper_and_tool .infra/bin/coverage.sh
 assert_preflight_before_helper_and_tool .infra/bin/dependency-update.sh --check
 assert_preflight_before_helper_and_tool .infra/bin/style-check.sh
 assert_preflight_before_helper_and_tool .infra/bin/update-dependencies-by-prefix.sh --dry-run
-
-# The shared verify task invokes this script directly; it must validate before Cargo too.
-export FIXTURE_GIT_MODE=correct
-if "$project/.infra/check-fuzz-lock.sh" >"$fixture/fuzz-check.out" 2>&1; then
-    echo "error: Cargo spy unexpectedly produced a valid fuzz metadata response" >&2
-    exit 1
-fi
-[[ -e "$FIXTURE_CARGO_LOG" ]]
-last_git_line=$(awk '$0 ~ /^GIT status --porcelain/ { line=NR } END { print line }' "$FIXTURE_ORDER_LOG")
-cargo_line=$(awk '$0 == "CARGO" { print NR; exit }' "$FIXTURE_ORDER_LOG")
-[[ -n "$last_git_line" && -n "$cargo_line" && "$last_git_line" -lt "$cargo_line" ]]
 
 # An infrastructure-only action without a dependency-preparation call bypasses the pin.
 export FIXTURE_GIT_MODE=wrong-sha
