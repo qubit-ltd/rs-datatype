@@ -91,9 +91,9 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "libc",
@@ -361,9 +361,7 @@ dependencies = [
 
 [[package]]
 name = "qubit-datatype"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f65475a31a8ba354778271d0686f43e091db8a151ca54b7d1f0e981e3801fc7e"
+version = "0.16.1"
 dependencies = [
  "bigdecimal",
  "num-bigint",
@@ -402,9 +400,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-json"
-version = "0.12.5"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "605599add0b0dfe5ae47616c308d01f28d7dc8e53d3b3254929914bcd43cae50"
+checksum = "fc2941daab7f808b4ba8e63bd6a168e030df1389607321f5aacb876f4d41f54c"
 dependencies = [
  "qubit-budget",
  "qubit-io",
@@ -431,9 +429,9 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "serde"
