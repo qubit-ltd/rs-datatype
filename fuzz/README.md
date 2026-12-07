@@ -30,8 +30,7 @@ cargo +nightly-2026-06-05 fuzz run --fuzz-dir "$project_root/fuzz" \
   -runs=1 -max_len=16384 -artifact_prefix="$tmp/artifacts/"
 ```
 
-Run the command from the project root after the `fuzz-lock-preflight` check
-passes. The `project_root` path anchors the command's project inputs to the
+Run the command from the project root. The `project_root` path anchors the command's project inputs to the
 current checkout. It inherits the caller's `CARGO_TARGET_DIR`; the copied input
 and any reproducer artifacts stay outside the project. The normal CI smoke
 runner continues to use the standard `fuzz/corpus/<target>` locations.
