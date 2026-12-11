@@ -125,6 +125,157 @@
 //! `[0-9]+(ns|us|µs|μs|ms|s|min|h|d)`. Strict mode accepts all three
 //! microsecond spellings; lenient mode additionally accepts `m` for minutes.
 //!
+//! # Documented conversion scenarios
+//!
+//! The deployment example is available with `converter`.
+//!
+//! ```
+//! # #[cfg(feature = "converter")]
+//! # {
+//! # fn main() -> Result<(), qubit_datatype::DataConversionError> {
+//! use std::time::Duration;
+//!
+//! use qubit_datatype::{ConversionLimits, ConversionPolicy, DataConversionError, DataConverter};
+//!
+//! let policy = ConversionPolicy::env_friendly();
+//! let limits = ConversionLimits::default();
+//! let port = DataConverter::from("8080").to_with::<u16>(&policy, &limits)?;
+//! let admin = DataConverter::from(" yes ").to_with::<bool>(&policy, &limits)?;
+//! let retry = DataConverter::from("1500ms").to_with::<Duration>(&policy, &limits)?;
+//!
+//! assert_eq!(port, 8080);
+//! assert!(admin);
+//! assert_eq!(retry, Duration::from_millis(1500));
+//! # Ok::<(), DataConversionError>(())
+//! # }
+//! # }
+//! ```
+//!
+//! With `converter,big-integer`, conversion limits constrain the materialized
+//! integer result as well as the input text.
+//!
+//! ```
+//! # #[cfg(all(feature = "converter", feature = "big-integer"))]
+//! # {
+//! use num_bigint::BigInt;
+//! use qubit_datatype::{
+//!     ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
+//!     NumericConversionLimits,
+//! };
+//!
+//! let numeric = NumericConversionLimits::builder()
+//!     .max_text_bytes(64)
+//!     .max_big_integer_digits(3)
+//!     .build();
+//! let limits = ConversionLimits::builder().numeric_limits(numeric).build();
+//! let policy = ConversionPolicy::strict();
+//! assert_eq!(
+//!     DataConverter::from("999").to_with::<BigInt>(&policy, &limits),
+//!     Ok(BigInt::from(999_u16)),
+//! );
+//! let error = DataConverter::from("1000")
+//!     .to_with::<BigInt>(&policy, &limits)
+//!     .expect_err("four result digits exceed the configured maximum");
+//! assert_eq!(error.resource(), Some(ConversionResource::BigIntegerDigits));
+//! assert_eq!(error.configured_limit(), Some(3));
+//! # }
+//! ```
+//!
+//! With `duration`, the Serde adapters distinguish rounded millisecond values,
+//! unit-suffixed strings, and exact unit-suffixed values.
+//!
+//! ```
+//! # #[cfg(feature = "duration")]
+//! # {
+//! use std::time::Duration;
+//!
+//! use serde::Serialize;
+//!
+//! #[derive(Serialize)]
+//! struct NumericDelay {
+//!     #[serde(with = "qubit_datatype::serde::duration_millis")]
+//!     delay: Duration,
+//! }
+//!
+//! #[derive(Serialize)]
+//! struct TextDelay {
+//!     #[serde(with = "qubit_datatype::serde::duration_millis_with_unit")]
+//!     delay: Duration,
+//! }
+//!
+//! #[derive(Serialize)]
+//! struct ExactDelay {
+//!     #[serde(with = "qubit_datatype::serde::duration_millis_with_unit_exact")]
+//!     delay: Duration,
+//! }
+//!
+//! let rounded = NumericDelay { delay: Duration::from_micros(1_500) };
+//! assert_eq!(serde_json::to_value(&rounded).unwrap(), serde_json::json!({"delay": 2}));
+//! let inexact = ExactDelay { delay: Duration::from_micros(1_500) };
+//! assert!(serde_json::to_string(&inexact).is_err());
+//! let exact = ExactDelay { delay: Duration::from_millis(2) };
+//! assert_eq!(serde_json::to_value(&exact).unwrap(), serde_json::json!({"delay": "2ms"}));
+//! assert!(serde_json::to_string(&NumericDelay { delay: Duration::MAX }).is_err());
+//! assert_eq!(
+//!     serde_json::to_value(&TextDelay { delay: Duration::MAX }).unwrap(),
+//!     serde_json::json!({"delay": "18446744073709551615999ms"}),
+//! );
+//! # }
+//! ```
+//!
+//! With `converter,json`, JSON conversion reports source diagnostics and
+//! enforces both structural and text-decoder depth boundaries.
+//!
+//! ```
+//! # #[cfg(all(feature = "converter", feature = "json"))]
+//! # {
+//! use qubit_datatype::{
+//!     ConversionLimits, ConversionPolicy, ConversionResource, DataConverter,
+//!     JsonConversionErrorCategory, StructuredConversionLimits,
+//! };
+//!
+//! let error = DataConverter::from("{\n@}")
+//!     .to::<serde_json::Value>()
+//!     .unwrap_err();
+//! let diagnostic = error.json_diagnostic().expect("JSON diagnostic");
+//! assert_eq!(diagnostic.category(), JsonConversionErrorCategory::InvalidJson);
+//! assert_eq!(diagnostic.line(), Some(2));
+//! assert_eq!(diagnostic.column(), Some(1));
+//!
+//! fn nested_array_text(depth: usize) -> String {
+//!     format!("{}0{}", "[".repeat(depth - 1), "]".repeat(depth - 1))
+//! }
+//!
+//! let policy = ConversionPolicy::strict();
+//! let depth_128 = nested_array_text(128);
+//! assert!(DataConverter::from(depth_128.as_str())
+//!     .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+//!     .is_ok());
+//! let depth_129 = nested_array_text(129);
+//! let default_error = DataConverter::from(depth_129.as_str())
+//!     .to_with::<serde_json::Value>(&policy, &ConversionLimits::default())
+//!     .expect_err("default root-counted structure depth is 128");
+//! assert_eq!(default_error.resource(), Some(ConversionResource::StructuredDepth));
+//! let extended = ConversionLimits::builder()
+//!     .structured_limits(StructuredConversionLimits::builder().max_depth(150).build())
+//!     .build();
+//! let text_error = DataConverter::from(depth_129.as_str())
+//!     .to_with::<serde_json::Value>(&policy, &extended)
+//!     .expect_err("the built-in text container limit is reached");
+//! assert_eq!(text_error.json_diagnostic().unwrap().category(), JsonConversionErrorCategory::Deserialize);
+//! let depth_128_empty_container = format!("{}[]{}", "[".repeat(127), "]".repeat(127));
+//! let empty_error = DataConverter::from(depth_128_empty_container.as_str())
+//!     .to_with::<serde_json::Value>(&policy, &extended)
+//!     .expect_err("the empty terminal container opens the 128th container");
+//! assert_eq!(empty_error.json_diagnostic().unwrap().category(), JsonConversionErrorCategory::Deserialize);
+//! let materialized = (1..129).fold(serde_json::Value::Null, |value, _|
+//!     serde_json::Value::Array(vec![value]));
+//! assert!(DataConverter::from(&materialized)
+//!     .to_with::<serde_json::Value>(&policy, &extended)
+//!     .is_ok());
+//! # }
+//! ```
+//!
 //! A capability query covers built-in targets. Session admission happens
 //! before target dispatch; a built-in adapter skips its matrix check for
 //! `Unset` and returns `Missing`. Custom targets can add pairs beyond that

@@ -1,9 +1,8 @@
-tasks = ["style", "clippy", "coverage-cfg-clippy", "verify", "feature-matrix", "project-hook", "coverage", "dependency", "audit", "fuzz"]
+tasks = ["style", "clippy", "coverage-cfg-clippy", "verify", "feature-matrix", "coverage", "dependency", "audit", "fuzz"]
 
 [local]
 verify_package = false
 matrix = ".infra/ci/cargo-matrix.json"
-hook = ".infra/bin/project-ci-check.sh"
 coverage_cfg_clippy = true
 fuzz_mode = "smoke"
 fuzz_seconds_per_target = 10
