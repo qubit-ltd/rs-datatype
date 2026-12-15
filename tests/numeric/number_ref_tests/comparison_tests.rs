@@ -1495,7 +1495,8 @@ fn test_number_ref_approximate_big_integer_sticky_rounding_and_decimal_scales() 
 #[test]
 fn test_number_ref_approximate_negative_scale_decimal_midpoint_rounding() {
     // 2^54 + 6 is 1,801,439,850,948,199 * 10. It is the exact midpoint
-    // between 2^54 + 4 and 2^54 + 8; the upper endpoint has an even bit pattern.
+    // between 2^54 + 4 and 2^54 + 8; the upper endpoint has an even bit
+    // pattern.
     let midpoint_coefficient = BigInt::from(1_801_439_850_948_199_u64);
     let cases = [
         (&midpoint_coefficient - 1_u8, 0x434f_ffff_ffff_fffe_u64),

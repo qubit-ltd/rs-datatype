@@ -313,7 +313,8 @@ pub(super) fn decimal_to_bigint(
         let exponent = scale.unsigned_abs();
         // For a nonzero b-bit coefficient, at least floor((b - 1) / 4) + 1
         // decimal digits exist because 2^4 >= 10. Multiplication by 10^exponent
-        // adds exponent digits. Saturation keeps this a conservative lower bound.
+        // adds exponent digits. Saturation keeps this a conservative lower
+        // bound.
         let coefficient_digits_lower_bound = (coefficient.bits() - 1) / 4 + 1;
         let result_digits_lower_bound = coefficient_digits_lower_bound.saturating_add(exponent);
         if to == DataType::BigInteger && result_digits_lower_bound > maximum_digits {

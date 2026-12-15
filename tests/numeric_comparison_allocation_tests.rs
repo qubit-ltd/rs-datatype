@@ -48,7 +48,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        // SAFETY: The caller guarantees that `pointer` was allocated with `layout`.
+        // SAFETY: The caller guarantees that `pointer` was allocated with
+        // `layout`.
         unsafe { System.dealloc(pointer, layout) }
     }
 
