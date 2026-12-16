@@ -141,8 +141,10 @@ sessions, diagnostics, Duration text, and troubleshooting. See the
 [API documentation](https://docs.rs/qubit-datatype) for further detail.
 For a runnable scalar-string-to-list example covering skipped entries,
 original error indices, and a shared item budget, see
-[Read a deployment port list](doc/user_guide.md#read-a-deployment-port-list)
-or run `cargo run --example deployment_lists --features converter`.
+[Read a deployment port list](doc/user_guide.md#read-a-deployment-port-list).
+Before running Cargo, prepare the sibling `../rs-json` development dependency
+on `dev-starfish` with `./.infra/bin/prepare-local-path-dependencies.sh`, then
+run `cargo run --example deployment_lists --features converter`.
 
 ## Testing
 

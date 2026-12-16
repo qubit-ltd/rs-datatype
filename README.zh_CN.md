@@ -117,7 +117,9 @@ UTC 归一化后的年份若超出 `0000` 至 `9999`，会返回 `OutOfRange`，
 更多设计细节请参阅 [English design note](doc/design.md)、[中文设计说明](doc/design.zh_CN.md)
 和 [API 文档](https://docs.rs/qubit-datatype)。
 标量字符串转列表的可运行示例涵盖跳过空项、原始错误索引和共享条目预算，详见
-[读取部署端口列表](doc/user_guide.zh_CN.md#读取部署端口列表)，或运行
+[读取部署端口列表](doc/user_guide.zh_CN.md#读取部署端口列表)。运行 Cargo
+前，请先使用 `./.infra/bin/prepare-local-path-dependencies.sh` 准备同级的
+`../rs-json` 开发依赖（`dev-starfish` 分支），再运行
 `cargo run --example deployment_lists --features converter`。
 
 ## 测试
