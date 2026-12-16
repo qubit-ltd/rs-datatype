@@ -281,6 +281,32 @@ fn test_scalar_batch_stops_and_drops_successful_prefix() {
     );
 }
 
+/// A later output limit failure keeps the successful prefix's output charge.
+#[test]
+fn test_scalar_batch_output_failure_keeps_successful_prefix_charge() {
+    let policy = ConversionPolicy::builder()
+        .collection_policy(
+            CollectionConversionPolicy::builder()
+                .split_scalar_strings(true)
+                .build(),
+        )
+        .build();
+    let limits = ConversionLimits::builder()
+        .operation_limits(ConversionOperationLimits::builder().max_output_bytes(1).build())
+        .build();
+    let mut session = ConversionSession::new(&policy, &limits);
+
+    let error = ScalarStringDataConverters::from("a,bb")
+        .to_vec_in::<String>(&mut session)
+        .expect_err("second item's output should exceed the remaining budget");
+
+    assert_eq!(error.source_index(), 1);
+    assert_eq!(error.conversion_error().resource(), Some(ConversionResource::OutputBytes));
+    assert_eq!(session.items_used(), 2);
+    assert_eq!(session.input_bytes_used(), 4);
+    assert_eq!(session.output_bytes_used(), 1);
+}
+
 /// Test vector conversion reports the first retained item over the limit.
 #[test]
 fn test_scalar_string_data_converters_to_vec_with_enforces_item_limit() {

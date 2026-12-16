@@ -143,10 +143,14 @@ impl<'a> ScalarStringDataConverters<'a> {
     ///
     /// Returns [`DataListConversionError`] at the first source admission,
     /// splitting, or item conversion error and stops processing. On failure,
-    /// the successfully converted prefix is dropped, while source and item
-    /// charges already committed to `session` remain in effect. The source
-    /// text is charged once before splitting; source admission failures retain
-    /// the index and accounting behavior of the underlying source admission.
+    /// the successfully converted prefix is dropped, while entry, input,
+    /// output, and structured charges already committed to `session` remain
+    /// in effect. If the first item converts and the next item's output
+    /// exceeds its limit, the first item's output remains charged even though
+    /// the prefix is dropped. Accounting staged by the failed sub-operation
+    /// is rolled back. The source text is charged once before splitting;
+    /// source admission failures retain the index and accounting behavior of
+    /// the underlying source admission.
     /// A rejected split item is not admitted and incurs no item charge, while
     /// a target conversion failure occurs after that item has been admitted
     /// and charged.
@@ -177,7 +181,10 @@ impl<'a> ScalarStringDataConverters<'a> {
     ///
     /// # Returns
     ///
-    /// Returns the converted first item. Later scalar items are neither split,
+    /// Returns the converted first item. The complete raw source is admitted
+    /// against its single-source and cumulative input-byte limits before
+    /// scanning, so an overlong tail rejects the whole source before any entry
+    /// debit. After admission, later scalar items are neither scanned,
     /// converted, nor validated.
     ///
     /// # Errors
@@ -207,7 +214,10 @@ impl<'a> ScalarStringDataConverters<'a> {
     ///
     /// # Returns
     ///
-    /// Returns the converted first item. Later scalar items are neither split,
+    /// Returns the converted first item. The complete raw source is admitted
+    /// against its single-source and cumulative input-byte limits before
+    /// scanning, so an overlong tail rejects the whole source before any entry
+    /// debit. After admission, later scalar items are neither scanned,
     /// converted, nor validated.
     ///
     /// # Errors
@@ -241,7 +251,11 @@ impl<'a> ScalarStringDataConverters<'a> {
     ///
     /// # Returns
     ///
-    /// Returns the first retained converted value.
+    /// Returns the first retained converted value. The complete raw source is
+    /// admitted against its single-source and cumulative input-byte limits
+    /// before scanning, so an overlong tail rejects the whole source before
+    /// any entry debit. After admission, scanning stops at the first retained
+    /// item.
     ///
     /// # Errors
     ///

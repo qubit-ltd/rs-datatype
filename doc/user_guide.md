@@ -231,19 +231,24 @@ assert_eq!(
 ```
 
 `source_index()` is zero-based in the original input. Skipping the empty item
-does not renumber `bad`, so its index remains `2`. `to_first_with` converts only
-the first item and does not validate unvisited trailing items; use
-`to_vec_with` when the entire setting must be valid before applying it. For an
-already materialized list, use `DataConverters` instead of splitting each
-string element again.
+does not renumber `bad`, so its index remains `2`. `to_first_with` admits the
+complete raw scalar against its single-source and cumulative input-byte limits
+before scanning. An overlong tail rejects the full source before any entry is
+charged. After admission, scanning stops at the first retained item and does
+not validate unvisited trailing items; use `to_vec_with` when the entire
+setting must be valid before applying it. For an already materialized list,
+use `DataConverters` instead of splitting each string element again.
 
 When several conversions belong to one operation, reuse one
 `ConversionSession`. The example sets a two-item operation limit, attempts a
 three-port list, and observes `ConversionResource::Items` at source index `2`.
 The complete scalar source is admitted for its byte budget first, then item
 budget is charged as items are visited. A failed conversion does not refund
-input bytes or items already charged. Apply a deployment update only after the
-full-list conversion succeeds; on rejection, report its index and error kind,
+input bytes or entries already charged. If a later item's output exceeds its
+limit, the successful prefix is dropped but its committed output charge
+remains; the failed sub-operation's staged accounting is rolled back. Apply
+a deployment update only after the full-list conversion succeeds; on rejection,
+report its index and error kind,
 not the original configuration value, which may contain a secret.
 
 At the lower-level iterator boundary, `ScalarItems` remains usable after a
