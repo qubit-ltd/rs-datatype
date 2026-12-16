@@ -1236,7 +1236,7 @@ fn test_string_map_identity_enforces_structured_budget() {
     let mut borrowed_session = ConversionSession::new(&policy, &limits);
     let borrowed_error = DataConverter::from(&source)
         .to_in::<HashMap<String, String>>(&mut borrowed_session)
-        .expect_err("borrowed identity conversion must fit the node budget");
+        .expect_err("borrowed identity conversion must be rejected by the structured-node budget");
     assert_eq!(borrowed_error.resource(), Some(ConversionResource::StructuredNodes));
     assert_eq!(borrowed_session.structured_nodes_used(), 0);
     assert_eq!(borrowed_session.structured_payload_bytes_used(), 0);
@@ -1244,7 +1244,7 @@ fn test_string_map_identity_enforces_structured_budget() {
     let mut consuming_session = ConversionSession::new(&policy, &limits);
     let consuming_error = DataConverter::from(source)
         .into_target_in::<HashMap<String, String>>(&mut consuming_session)
-        .expect_err("consuming identity conversion must fit the node budget");
+        .expect_err("consuming identity conversion must be rejected by the structured-node budget");
     assert_eq!(consuming_error.resource(), Some(ConversionResource::StructuredNodes));
     assert_eq!(consuming_session.structured_nodes_used(), 0);
     assert_eq!(consuming_session.structured_payload_bytes_used(), 0);
