@@ -150,7 +150,9 @@ impl<'a> ScalarStringDataConverters<'a> {
     /// the prefix is dropped. Accounting staged by the failed sub-operation
     /// is rolled back. The source text is charged once before splitting;
     /// source admission failures retain the index and accounting behavior of
-    /// the underlying source admission.
+    /// the underlying source admission. A whole-source admission rejection
+    /// is reported at index 0 before scanning or charging any entries. Later
+    /// split or conversion failures use the original zero-based entry index.
     /// A rejected split item is not admitted and incurs no item charge, while
     /// a target conversion failure occurs after that item has been admitted
     /// and charged.

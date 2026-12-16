@@ -234,10 +234,13 @@ assert_eq!(
 does not renumber `bad`, so its index remains `2`. `to_first_with` admits the
 complete raw scalar against its single-source and cumulative input-byte limits
 before scanning. An overlong tail rejects the full source before any entry is
-charged. After admission, scanning stops at the first retained item and does
-not validate unvisited trailing items; use `to_vec_with` when the entire
-setting must be valid before applying it. For an already materialized list,
-use `DataConverters` instead of splitting each string element again.
+charged. For `to_vec_with`, that whole-source admission failure is reported at
+index `0`; it occurs before scanning or charging entries. Once scanning starts,
+split and conversion failures report the original zero-based entry index. After
+admission, `to_first_with` stops at the first retained item and does not
+validate unvisited trailing items; use `to_vec_with` when the entire setting
+must be valid before applying it. For an already materialized list, use
+`DataConverters` instead of splitting each string element again.
 
 When several conversions belong to one operation, reuse one
 `ConversionSession`. The example sets a two-item operation limit, attempts a
