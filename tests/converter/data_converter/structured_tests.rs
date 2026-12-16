@@ -686,6 +686,7 @@ fn test_data_converter_string_map_limit_precedes_serialization() {
     DataConverter::from("null")
         .to_in::<serde_json::Value>(&mut session)
         .expect("the seed conversion consumes the cumulative structured-node budget");
+    assert_eq!(session.structured_nodes_used(), 1);
     let output_before = session.output_bytes_used();
     let nodes_before = session.structured_nodes_used();
     let payload_before = session.structured_payload_bytes_used();
@@ -697,8 +698,9 @@ fn test_data_converter_string_map_limit_precedes_serialization() {
 
     assert_eq!(error.resource(), Some(ConversionResource::MapEntries));
     assert_eq!(error.configured_limit(), Some(1));
+    assert_eq!(error.observed_lower_bound(), Some(2));
+    assert_eq!(error.observation_is_exact(), Some(true));
     assert_eq!(source.len(), map_entries_before);
-    assert_eq!(source.len() as u64 - error.configured_limit().unwrap(), 1);
     assert_eq!(error.from_type(), Some(DataType::StringMap));
     assert_eq!(error.to_type(), DataType::String);
     assert_eq!(session.items_used(), items_before + 1);
