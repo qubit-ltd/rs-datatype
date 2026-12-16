@@ -689,6 +689,7 @@ fn test_data_converter_string_map_limit_precedes_serialization() {
     let output_before = session.output_bytes_used();
     let nodes_before = session.structured_nodes_used();
     let payload_before = session.structured_payload_bytes_used();
+    let items_before = session.items_used();
     let map_entries_before = source.len();
     let error = DataConverter::from(&source)
         .to_in::<String>(&mut session)
@@ -700,6 +701,7 @@ fn test_data_converter_string_map_limit_precedes_serialization() {
     assert_eq!(source.len() as u64 - error.configured_limit().unwrap(), 1);
     assert_eq!(error.from_type(), Some(DataType::StringMap));
     assert_eq!(error.to_type(), DataType::String);
+    assert_eq!(session.items_used(), items_before + 1);
     assert_eq!(session.output_bytes_used(), output_before);
     assert_eq!(session.structured_nodes_used(), nodes_before);
     assert_eq!(session.structured_payload_bytes_used(), payload_before);
