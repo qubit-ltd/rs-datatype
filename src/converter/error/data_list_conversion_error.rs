@@ -11,10 +11,11 @@
 
 use super::data_conversion_error::DataConversionError;
 
-/// Reports the first failed item in an ordered batch conversion.
+/// Reports the first failure in an ordered batch conversion.
 ///
-/// [`Self::source_index`] refers to the original, zero-based source position,
-/// including positions skipped by collection policies.
+/// For an item failure, [`Self::source_index`] is its original zero-based
+/// index before collection filtering. A scalar batch rejected during
+/// whole-source admission reports index 0 before any item is scanned.
 /// [`Self::conversion_error`] returns the complete single-value conversion
 /// error, which is also exposed as the standard error source.
 ///
@@ -32,7 +33,8 @@ use super::data_conversion_error::DataConversionError;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Data conversion failed at source index {source_index}: {source}")]
 pub struct DataListConversionError {
-    /// Zero-based index in the original source, before any items were skipped.
+    /// Original zero-based item index before collection filtering, or 0 when
+    /// scalar whole-source admission rejects the batch before scanning items.
     source_index: usize,
     /// Original single-value conversion error.
     #[source]
@@ -40,26 +42,31 @@ pub struct DataListConversionError {
 }
 
 impl DataListConversionError {
-    /// Creates an error for a failed item in an ordered batch conversion.
+    /// Creates an error for a failed item or scalar whole-source admission in
+    /// an ordered batch conversion.
     ///
     /// # Parameters
     ///
-    /// * `source_index` - Original zero-based source position.
-    /// * `source` - Single-value conversion error produced for the failed item.
+    /// * `source_index` - Original zero-based item position before collection
+    ///   filtering, or 0 for a scalar whole-source admission rejection.
+    /// * `source` - Single-value conversion error produced for the failed item
+    ///   or whole-source admission.
     ///
     /// # Returns
     ///
-    /// A list conversion error containing the failed position and cause.
+    /// A list conversion error containing the source index and cause.
     #[inline]
     pub const fn new(source_index: usize, source: DataConversionError) -> Self {
         Self { source_index, source }
     }
 
-    /// Returns the original zero-based source position of the failed item.
+    /// Returns the index associated with the batch conversion failure.
     ///
     /// # Returns
     ///
-    /// The position in the original source, before any items were skipped.
+    /// For an item failure, its original zero-based position before collection
+    /// filtering. A scalar whole-source admission rejection returns 0 before
+    /// any item is scanned.
     #[must_use]
     #[inline]
     pub const fn source_index(&self) -> usize {
@@ -106,7 +113,9 @@ impl DataListConversionError {
     ///
     /// # Returns
     ///
-    /// The original zero-based source position and owned conversion error.
+    /// The source index and owned conversion error. For an item failure, the
+    /// index is its original zero-based position before collection filtering;
+    /// a scalar whole-source admission rejection uses index 0 before scanning.
     #[must_use = "the source index and conversion error should be inspected"]
     #[inline]
     pub fn into_parts(self) -> (usize, DataConversionError) {
