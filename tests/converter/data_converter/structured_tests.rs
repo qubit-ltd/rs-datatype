@@ -19,15 +19,15 @@ use num_bigint::BigInt;
 use qubit_budget::json::JsonMeasurement;
 #[cfg(feature = "json")]
 use qubit_datatype::AdmittedConversion;
-#[cfg(any(feature = "json", feature = "url"))]
+#[cfg(any(feature = "converter", feature = "json", feature = "url"))]
 use qubit_datatype::ConversionLimits;
-#[cfg(feature = "json")]
+#[cfg(any(feature = "converter", feature = "json"))]
 use qubit_datatype::ConversionOperationLimits;
-#[cfg(any(feature = "json", feature = "url"))]
+#[cfg(any(feature = "converter", feature = "json", feature = "url"))]
 use qubit_datatype::ConversionPolicy;
-#[cfg(any(feature = "json", feature = "url"))]
+#[cfg(any(feature = "converter", feature = "json", feature = "url"))]
 use qubit_datatype::ConversionResource;
-#[cfg(feature = "json")]
+#[cfg(any(feature = "converter", feature = "json"))]
 use qubit_datatype::ConversionSession;
 use qubit_datatype::DataConversionError;
 #[cfg(feature = "json")]
@@ -680,17 +680,29 @@ fn test_data_converter_string_map_limit_precedes_serialization() {
     let policy = ConversionPolicy::default();
     let limits = ConversionLimits::builder()
         .structured_limits(StructuredConversionLimits::builder().max_map_entries(1).build())
+        .operation_limits(ConversionOperationLimits::builder().max_structured_nodes(1).build())
         .build();
     let mut session = ConversionSession::new(&policy, &limits);
-
+    DataConverter::from("null")
+        .to_in::<serde_json::Value>(&mut session)
+        .expect("the seed conversion consumes the cumulative structured-node budget");
+    let output_before = session.output_bytes_used();
+    let nodes_before = session.structured_nodes_used();
+    let payload_before = session.structured_payload_bytes_used();
+    let map_entries_before = source.len();
     let error = DataConverter::from(&source)
         .to_in::<String>(&mut session)
         .expect_err("the map entry limit must reject the complete source size");
 
     assert_eq!(error.resource(), Some(ConversionResource::MapEntries));
+    assert_eq!(error.configured_limit(), Some(1));
+    assert_eq!(source.len(), map_entries_before);
+    assert_eq!(source.len() as u64 - error.configured_limit().unwrap(), 1);
     assert_eq!(error.from_type(), Some(DataType::StringMap));
     assert_eq!(error.to_type(), DataType::String);
-    assert_eq!(session.structured_nodes_used(), 0);
+    assert_eq!(session.output_bytes_used(), output_before);
+    assert_eq!(session.structured_nodes_used(), nodes_before);
+    assert_eq!(session.structured_payload_bytes_used(), payload_before);
 }
 
 /// Verifies StringMap length limits accept an empty map and exact boundary.
@@ -1210,6 +1222,32 @@ fn test_data_converter_string_map_identity_without_json() {
         .expect("a string map should convert to itself");
 
     assert_eq!(converted, source);
+}
+
+/// Verifies both StringMap identity APIs enforce structured admission budgets.
+#[test]
+fn test_string_map_identity_enforces_structured_budget() {
+    let source = HashMap::from([("key".to_owned(), "value".to_owned())]);
+    let policy = ConversionPolicy::default();
+    let limits = ConversionLimits::builder()
+        .operation_limits(ConversionOperationLimits::builder().max_structured_nodes(1).build())
+        .build();
+
+    let mut borrowed_session = ConversionSession::new(&policy, &limits);
+    let borrowed_error = DataConverter::from(&source)
+        .to_in::<HashMap<String, String>>(&mut borrowed_session)
+        .expect_err("borrowed identity conversion must fit the node budget");
+    assert_eq!(borrowed_error.resource(), Some(ConversionResource::StructuredNodes));
+    assert_eq!(borrowed_session.structured_nodes_used(), 0);
+    assert_eq!(borrowed_session.structured_payload_bytes_used(), 0);
+
+    let mut consuming_session = ConversionSession::new(&policy, &limits);
+    let consuming_error = DataConverter::from(source)
+        .into_target_in::<HashMap<String, String>>(&mut consuming_session)
+        .expect_err("consuming identity conversion must fit the node budget");
+    assert_eq!(consuming_error.resource(), Some(ConversionResource::StructuredNodes));
+    assert_eq!(consuming_session.structured_nodes_used(), 0);
+    assert_eq!(consuming_session.structured_payload_bytes_used(), 0);
 }
 
 /// Verifies consuming string-map conversion reuses owned value storage while
