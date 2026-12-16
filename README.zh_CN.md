@@ -17,15 +17,17 @@
 
 ```toml
 [dependencies]
-qubit-datatype = "0.16"
+qubit-datatype = "0.17.0"
 ```
 
 启用 `converter` 可进行运行时转换，再按服务需要添加富类型 feature：
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter"] }
+qubit-datatype = { version = "0.17.0", default-features = false, features = ["converter"] }
 ```
+
+以上注册表示例适用于对应版本发布之后。
 
 | Feature | 提供的能力 |
 | --- | --- |
@@ -119,6 +121,13 @@ UTC 归一化后的年份若超出 `0000` 至 `9999`，会返回 `OutOfRange`，
 `cargo run --example deployment_lists --features converter`。
 
 ## 测试
+
+运行 Cargo 命令前，请先准备本地路径依赖。这会使用 `dev-starfish`
+开发分支检出同级的 `../rs-json` 仓库：
+
+```bash
+./.infra/bin/prepare-local-path-dependencies.sh
+```
 
 ```bash
 # 使用默认 feature 集运行测试

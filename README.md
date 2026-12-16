@@ -20,7 +20,7 @@ The default build has no optional dependencies and provides `DataType`,
 
 ```toml
 [dependencies]
-qubit-datatype = "0.16"
+qubit-datatype = "0.17.0"
 ```
 
 Enable `converter` for runtime conversion, then add only the rich type families
@@ -28,8 +28,11 @@ your service needs:
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter"] }
+qubit-datatype = { version = "0.17.0", default-features = false, features = ["converter"] }
 ```
+
+These registry examples apply after the corresponding version has been
+released.
 
 | Feature | Adds |
 | --- | --- |
@@ -142,6 +145,14 @@ original error indices, and a shared item budget, see
 or run `cargo run --example deployment_lists --features converter`.
 
 ## Testing
+
+Before running Cargo commands, prepare the local path dependency. This checks
+out the sibling `../rs-json` repository on its `dev-starfish` development
+branch:
+
+```bash
+./.infra/bin/prepare-local-path-dependencies.sh
+```
 
 ```bash
 # Run tests with the default feature set
