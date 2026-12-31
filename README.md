@@ -20,7 +20,7 @@ The default build has no optional dependencies and provides `DataType`,
 
 ```toml
 [dependencies]
-qubit-datatype = "0.17.0"
+qubit-datatype = "^0.18"
 ```
 
 Enable `converter` for runtime conversion, then add only the rich type families
@@ -28,7 +28,7 @@ your service needs:
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.17.0", default-features = false, features = ["converter"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter"] }
 ```
 
 These registry examples apply after the corresponding version has been

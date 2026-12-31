@@ -1,6 +1,6 @@
 # Qubit Datatype User Guide
 
-[中文用户手册](user_guide.zh_CN.md) · Applies to `qubit-datatype` 0.16.0
+[中文用户手册](user_guide.zh_CN.md) · Applies to `qubit-datatype` ^0.18
 
 This guide is for Rust application developers who must turn configuration,
 protocol, or ingestion values into typed values while retaining explicit rules
@@ -66,11 +66,11 @@ Add the conversion and Duration APIs:
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter"] }
 ```
 
 `converter` includes `duration`. For only `DataType` and `NumberRef`, use
-`qubit-datatype = "0.16"` without optional features.
+`qubit-datatype = "^0.18"` without optional features.
 
 ### Core workflow
 
@@ -141,7 +141,7 @@ For example, when an application accepts integer text as `BigInt`, configure the
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "big-integer"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter", "big-integer"] }
 num-bigint = "0.4"
 ```
 
@@ -187,7 +187,7 @@ boundary. `NumberRef` comparisons are also independent of conversion sessions
 and their budgets; see [Compare mixed numeric values](#compare-mixed-numeric-values).
 
 For the detailed contract of each setter and its target stage, see the
-[`NumericConversionLimits` API documentation](https://docs.rs/qubit-datatype/0.16.0/qubit_datatype/struct.NumericConversionLimits.html).
+[`NumericConversionLimits` API documentation](https://docs.rs/qubit-datatype/0.18.0/qubit_datatype/struct.NumericConversionLimits.html).
 
 ## Advanced usage
 
@@ -506,7 +506,7 @@ Add direct dependencies on Serde derive and `serde_json`:
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["duration"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["duration"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ```
@@ -577,7 +577,7 @@ This example requires the `json` feature in addition to `converter`, and a direc
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "json"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter", "json"] }
 serde_json = "1.0"
 ```
 

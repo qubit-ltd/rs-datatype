@@ -17,14 +17,14 @@
 
 ```toml
 [dependencies]
-qubit-datatype = "0.17.0"
+qubit-datatype = "^0.18"
 ```
 
 启用 `converter` 可进行运行时转换，再按服务需要添加富类型 feature：
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.17.0", default-features = false, features = ["converter"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter"] }
 ```
 
 以上注册表示例适用于对应版本发布之后。

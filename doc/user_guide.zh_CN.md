@@ -1,6 +1,6 @@
 # Qubit Datatype 用户手册
 
-[English user guide](user_guide.md) · 适用于 `qubit-datatype` 0.16.0
+[English user guide](user_guide.md) · 适用于 `qubit-datatype` ^0.18
 
 本手册面向需要把配置、协议或数据接入值转换为 Rust 强类型的应用开发者。它说明如何
 显式控制精度、可接受的文本格式和资源消耗；项目能力概览请看
@@ -51,11 +51,11 @@
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter"] }
 ```
 
 `converter` 已包含 `duration`。如果只需要 `DataType` 和 `NumberRef`，使用不带可选
-feature 的 `qubit-datatype = "0.16"` 即可。
+feature 的 `qubit-datatype = "^0.18"` 即可。
 
 ### 核心工作流
 
@@ -117,7 +117,7 @@ fn main() -> Result<(), DataConversionError> {
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "big-integer"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter", "big-integer"] }
 num-bigint = "0.4"
 ```
 
@@ -158,7 +158,7 @@ fn main() {
 独立于转换会话，不受其中的转换预算计量；详见[比较不同数值表示](#比较不同数值表示)。
 
 各 builder 方法的具体约定及生效阶段见
-[`NumericConversionLimits` API 文档](https://docs.rs/qubit-datatype/0.16.0/qubit_datatype/struct.NumericConversionLimits.html)。
+[`NumericConversionLimits` API 文档](https://docs.rs/qubit-datatype/0.18.0/qubit_datatype/struct.NumericConversionLimits.html)。
 
 ## 进阶用法
 
@@ -416,7 +416,7 @@ Serde 字段应按 wire contract 选择适配器：
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["duration"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["duration"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ```
@@ -469,7 +469,7 @@ fn main() {
 
 ```toml
 [dependencies]
-qubit-datatype = { version = "0.16", default-features = false, features = ["converter", "json"] }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter", "json"] }
 serde_json = "1.0"
 ```
 
